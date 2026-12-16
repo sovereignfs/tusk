@@ -2,7 +2,7 @@
 
 |               |                                                                                                                                                                                                                                                                                                   |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Status**    | Draft, for review                                                                                                                                                                                                                                                                                 |
+| **Status**    | Draft; its open questions settled with the owner on 2026-12-17                                                                                                                                                                                                                                    |
 | **Date**      | December 2026                                                                                                                                                                                                                                                                                     |
 | **Author**    | Claude Code, at the owner's request                                                                                                                                                                                                                                                               |
 | **Scope**     | `DESIGN.md` §6, §9, §13 to §16, §20, §21, §22, §23.3, §25.2; `src/auth/`, `src/cipher/`, `src/encryption/`, `src/crypto/`, `src/local/`, `src/workspaces/`, `src/boards/`, `src/published/`, `src/backup/`, `src/notifications/`, `src/portability/`; `sovereign.manifest.json`                   |
@@ -25,6 +25,9 @@ Tusk signs people in, and keeps what they write, the way the suite now does, so 
    can read it: a **Desk list key** for each list of a Desk, a **workspace key** and a **board key** for each workspace and board.
 3. **The age personal key goes**, and so does the opt-in. **The operator key goes for content**: `TUSK_ENCRYPTION_KEY` seals only what the server
    must hold itself (credentials and push devices). The default of plain text on the server goes with both.
+
+**Only sign-in and encryption change.** Every other feature of Tusk keeps its behaviour, colours included. Where encryption forces a change
+(publishing, backups, the words of a notice that leaves the app), it is the smallest that keeps the feature working.
 
 What is promised is RFC 0005's and no more: **what people write is safe from someone who reads the server**, its database, its disk or its
 backups. It is not promised against whoever runs the server, which sends the app's code.
@@ -75,8 +78,8 @@ The mode is decided by the instance's settings, once, at start-up, never per req
   recovery kit after sign-up. They look and behave as core's and Shopper's do: one sign-in for the suite, whether or not a core is there.
 - **An instance configured with both starts in suite mode** and logs, once at start-up, that its own accounts cannot sign in while it is. An
   account that was linked to core before keeps working, since it is found by its `sub`. **Linking** (`LinkSovereignPanel`,
-  `/api/account/unlink-sovereign`) and the rules that only the mixed mode needed are removed. What an instance that moves from standalone to suite
-  mode offers its existing accounts is open question 1.
+  `/api/account/unlink-sovereign`) and the rules that only the mixed mode needed are removed. **Moving an instance from standalone to suite mode
+  is not supported** (settled, 1): its own accounts export before the switch, from Settings, Data, and import after signing in through core.
 - **`TUSK_AUTH_LOCAL` is the contract's boolean** (`contracts/env.md`): exactly `true` or `false`, `true` by default when there is no core and
   `false` when there is. The `1` Tusk accepts today is refused at start-up, naming the variable, as the package does.
 - **The manifest gains** `"encryption": { "return": "/keys/return" }` and the scope `offline_access`, so that core releases Tusk's key and the
@@ -104,13 +107,17 @@ Encrypted **in the browser**, always, for every account:
   encrypted, as on a sealed Desk today, and reminders for them stay times only (§25.2);
 - who is in which workspace and on which board, who is assigned to which card, who wrote which comment and when, how many of anything there are,
   and the size and timing of changes;
-- a person's name and email address, which sign-in and adding someone by email need (open question 3).
+- a person's name and email address, to the server that runs, since sign-in, mail and adding someone by email need them; **sealed at rest**
+  (below).
 
 A colour a person picks for a board or a label stays readable: it is drawn by the server-rendered shell before any key is open, and it says
-little. This is the one place this RFC keeps less private than Shopper, which encrypts a list's colour; review may say otherwise.
+little. They stay as they are (settled, 4): this RFC changes nothing of colours.
 
-**Sealed by the server** under `TUSK_ENCRYPTION_KEY`, as today: a git host's credential (§21.2) and a push device's keys. Nothing of what people
-write.
+**Sealed by the server** under `TUSK_ENCRYPTION_KEY`: a git host's credential (§21.2) and a push device's keys, as today, and **a person's name
+and email address** (settled, 3), as Shopper seals its people's. Nothing of what people write. The name and address are in the auth store, which
+is `@sovereignfs/auth`'s tables, so Tusk does not seal them by hand: it raises in `sovereign` a way for the package to seal them with a key the app
+gives it, with a keyed hash of the normalised address beside it so that sign-in, a reset and adding someone by email still find an account by an
+equal address. Tusk seals them once the package can (§What it depends on).
 
 ### 3. Keys
 
@@ -200,15 +207,15 @@ Giving a key to someone needs their public keys for Tusk, which they have only o
 
 ### 5. What moves to the browser, or changes
 
-| Feature                     | Under this RFC                                                                                                                                                                                                                                                                                                                                                                                |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Search, a board's filter    | Unchanged: already in the browser                                                                                                                                                                                                                                                                                                                                                             |
-| The Planner, the Inbox      | The server serves the cards by structure and dates; the page opens titles with the board keys it holds                                                                                                                                                                                                                                                                                        |
-| **Publishing** (§14.6)      | **The key travels in the address**: `/p/<token>#<key>`. Publishing gives the board's current keyring to a publication record wrapped under a secret in the fragment; the page is the shell's, renders the board in the browser and keeps its strict policy. A new epoch is given to the publication by the device that makes it. Unpublishing deletes the record. Alternatives: §Alternatives |
-| **Export and import** (§20) | Made and read **in the browser**, as a sealed Desk's are today: a plain JSON file in the person's hands. Core's export of a person keeps Tusk's part as stored, ciphertext and records, marked end to end                                                                                                                                                                                     |
-| **Backup to git** (§21)     | Still made on the server, so automatic backups need no device, and so **ciphertext with the person's key records**, as private as the database. Restoring is an import in the browser, which opens it with the person's app key (their password, the kit, or core). Settings says so plainly                                                                                                  |
-| Daily brief, reminders      | Board cards: from their readable dates, worded without content (§4). The Desk: times only, as a sealed Desk today                                                                                                                                                                                                                                                                             |
-| Deleting a person (§22)     | Also deletes their `content_key` records, their pending shares, and `vault.deleteAccount` in standalone mode, in `People.deletePerson`'s transaction                                                                                                                                                                                                                                          |
+| Feature                     | Under this RFC                                                                                                                                                                                                                                                                                                                                                                |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Search, a board's filter    | Unchanged: already in the browser                                                                                                                                                                                                                                                                                                                                             |
+| The Planner, the Inbox      | The server serves the cards by structure and dates; the page opens titles with the board keys it holds                                                                                                                                                                                                                                                                        |
+| **Publishing** (§14.6)      | **The key travels in the address**: `/p/<token>#<key>`. Publishing gives the board's current keyring to a publication record wrapped under a secret in the fragment; the page is the shell's, renders the board in the browser and keeps its strict policy. A new epoch is given to the publication by the device that makes it. Unpublishing deletes the record (settled, 2) |
+| **Export and import** (§20) | Made and read **in the browser**, as a sealed Desk's are today: a plain JSON file in the person's hands. Core's export of a person keeps Tusk's part as stored, ciphertext and records, marked end to end                                                                                                                                                                     |
+| **Backup to git** (§21)     | Still made on the server, so automatic backups need no device, and so **ciphertext with the person's key records**, as private as the database. Restoring is an import in the browser, which opens it with the person's app key (their password, the kit, or core). Settings says so plainly                                                                                  |
+| Daily brief, reminders      | Board cards: from their readable dates, worded without content (§4). The Desk: times only, as a sealed Desk today                                                                                                                                                                                                                                                             |
+| Deleting a person (§22)     | Also deletes their `content_key` records, their pending shares, and `vault.deleteAccount` in standalone mode, in `People.deletePerson`'s transaction                                                                                                                                                                                                                          |
 
 ### 6. Removing the age key and the operator key
 
@@ -262,23 +269,23 @@ As `docs/encrypting-an-app.md` sets out, and `docs/encryption.md` will say in Tu
 | Encrypt the Desk only, leave workspaces readable (§9 today) | Shared work is where most of what a team writes is. Shopper's households show the server needs none of it                                                                                                          |
 | One key per workspace for all its boards                    | A private board would be readable by every member of the workspace who also had the database                                                                                                                       |
 | Keep the operator key beside the app key                    | Two code paths for every read and write, for a mode the app key makes redundant                                                                                                                                    |
-| Publishing as a plain copy the server renders               | The server would read a published board, and the copy would be the board as it was, not as it is. Kept as the fallback if a page with script is not wanted for `/p/` (open question 2)                             |
+| Publishing as a plain copy the server renders               | The server would read a published board, and the copy would be the board as it was, not as it is                                                                                                                   |
 | Backups made in the browser, readable                       | Automatic backups would need a device open at the time. A person who wants a readable copy exports it                                                                                                              |
 | Drop publishing                                             | A loss of a feature people use; the fragment does what is needed                                                                                                                                                   |
 
-## Open questions
+## Settled with the owner (2026-12-17)
 
-1. **An instance that moves from standalone to suite mode.** Its own accounts that were never linked cannot sign in, and their Desks are under
-   keys in Tusk's vault. Shopper left this open as a candidate. Proposed: a command of the operator's that lists them, and a page that, signed in
-   through core, takes a person's standalone password once, opens their vault and moves their records to core's vault, as sdk §9.5 says the
-   records are made to.
-2. **Publishing in the browser** needs script on `/p/`, which today has none. Accepted with the strict policy and the nonce, or is the plain copy
-   (§Alternatives) preferred for a page anyone can open?
-3. **Names and addresses.** They stay readable in the auth store, as in core and better-auth; Shopper seals them at rest under its server key.
-   Whether Tusk should too, once the auth store is the package's, is for a later change.
-4. **Colours** of boards and labels stay readable (§2). Confirm, or encrypt them as Shopper does a list's.
-5. **Board cards' due dates** stay readable (§2) so that the Planner, the brief and reminders work with no device. The alternative is Desk-style
-   slots for board cards too, which a shared card makes harder (whose device sends them?).
+1. **Moving an instance from standalone to suite mode: not now.** No move page and no transition mode. An instance configured with both starts
+   in suite mode and logs, at start-up, how many of its own accounts can no longer sign in. People export before the switch and import after
+   signing in through core; `docs/` says so where the mode is described.
+2. **Publishing: the key in the link.** `/p/<token>#<key>`, the board drawn in the visitor's browser, always the board as it is now. The page
+   gains a script, allowed by a nonce and nothing else; it still fetches nothing from another site, and `noindex`, `no-referrer` and the rate per
+   address stay. `?card=` stays a way to open one card.
+3. **Names and addresses: sealed at rest** under `TUSK_ENCRYPTION_KEY`, through `@sovereignfs/auth` once it can (§2). Until it can, they stay as
+   the package keeps them.
+4. **Colours: unchanged.** A board's and a label's colour stay readable, and nothing else of colours changes.
+5. **Board cards' due dates stay readable,** so that the Planner, the daily brief and reminders keep working with no device open, worded
+   without content (§4).
 
 ## What it depends on
 
@@ -286,6 +293,8 @@ As `docs/encrypting-an-app.md` sets out, and `docs/encryption.md` will say in Tu
 - In `sovereign`, raised by Shopper and not yet published: **sharing with no core** (§3.4, standalone sharing and epochs), **a document key by
   link** (§3.4's link; Tusk builds it on the SDK's primitives until then) and **wrapping a document key under one's own app key** (§3.2; WebCrypto
   until then). Tusk adds its need to each.
+- In `sovereign`, raised by Tusk: **sealing a person's name and address at rest** in `@sovereignfs/auth`'s tables, with a keyed hash to look an
+  address up by (§2, settled 3). Nothing of the rest waits on it.
 
 ## Rollout
 
@@ -297,11 +306,12 @@ Once accepted, in this order, each its own task in `ROADMAP.md` and an epic of i
 4. Workspace and board keys, operations and activity in ciphertext, notices without content (§3.3, §3.4, §4).
 5. Publishing, export, import and backup (§5).
 6. Moving workspaces, and removing the operator key (§6, §7.3).
-7. The marker test of `encrypting-an-app.md` on all three databases, and a security review of the release.
+7. Names and addresses sealed at rest, once the package can (§2).
+8. The marker test of `encrypting-an-app.md` on all three databases, and a security review of the release.
 
 `DESIGN.md` §6 and §9 are rewritten as each lands; until then this RFC says what the rows build.
 
 ## Decision requested
 
-Accept the two modes (§1), encryption always on for the Desk and workspaces (§2, §3), and the removal of the age and operator keys (§6), with
-answers to open questions 2 and 4 before step 5 of the rollout.
+Accept the two modes (§1), encryption always on for the Desk and workspaces (§2, §3), and the removal of the age and operator keys (§6), as
+settled above.
