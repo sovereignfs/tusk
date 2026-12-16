@@ -37,7 +37,7 @@ const SETTINGS: AuthSettings = {
   sovereign: undefined,
 };
 
-/** What a test changes about the instance it gets. */
+/** What a test changes about the instance it gets. With a core and no word on `local`, it is suite mode, as the settings make it (RFC 0001 §1). */
 export type AuthOverrides = Partial<AuthSettings>;
 
 export async function makeAuth(overrides: AuthOverrides = {}, mailer?: Mailer): Promise<TestAuth> {
@@ -46,7 +46,11 @@ export async function makeAuth(overrides: AuthOverrides = {}, mailer?: Mailer): 
   await runMigrations(database);
   const store = await openAuthStore(config);
   await migrateAuthStore(store);
-  const settings: AuthSettings = { ...SETTINGS, ...overrides };
+  const settings: AuthSettings = {
+    ...SETTINGS,
+    local: overrides.local ?? overrides.sovereign === undefined,
+    ...overrides,
+  };
   const pending: Promise<unknown>[] = [];
   // With core on, the SDK's client as the server makes it (`server.ts`), its stores in the same auth store.
   const sovereign = settings.sovereign

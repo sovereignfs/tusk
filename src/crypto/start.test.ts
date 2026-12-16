@@ -22,6 +22,11 @@ beforeAll(() => {
   process.env.TUSK_DB_DIALECT = 'sqlite';
   process.env.TUSK_SQLITE_URL = `file:${join(directory, 'tusk.db')}`;
   process.env.TUSK_WORKER = 'off';
+  // Standalone mode with no core needs its address and secret to start.
+  process.env.TUSK_URL = 'http://localhost:3000';
+  process.env.TUSK_AUTH_SECRET = 'x'.repeat(40);
+  delete process.env.TUSK_AUTH_LOCAL;
+  delete process.env.TUSK_CORE_URL;
   delete process.env.TUSK_ENCRYPTION_KEY_PREVIOUS;
 });
 afterAll(async () => {

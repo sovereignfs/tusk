@@ -38,18 +38,63 @@ describe('the proxy', () => {
     }
   });
 
-  it('turns the sign-in pages into a page that is not found when local sign-in is off, and leaves them when it is on', () => {
+  it('turns the pages of Tusk’s own accounts into a page that is not found when they are off, and leaves them in standalone mode', () => {
     const rewrite = (response: Response) => response.headers.get('x-middleware-rewrite');
-    vi.stubEnv('TUSK_AUTH_LOCAL', '');
-    for (const path of ['/sign-in', '/sign-up']) {
+    const pages = ['/sign-in', '/sign-up', '/forgot-password', '/reset-password'];
+    // Standalone mode, by default and when said.
+    for (const value of ['', 'true']) {
+      vi.stubEnv('TUSK_AUTH_LOCAL', value);
+      for (const path of pages) expect(rewrite(proxy(request(path))), path).toBeNull();
+    }
+    vi.stubEnv('TUSK_AUTH_LOCAL', 'false');
+    for (const path of pages) {
       expect(rewrite(proxy(request(path))), path).toMatch(/\/not-found$/);
       // Still a page with a policy: the page that is not found is sent like any other.
       expect(proxy(request(path)).headers.get('content-security-policy'), path).toContain('nonce-');
     }
     expect(rewrite(proxy(request('/')))).toBeNull();
-    vi.stubEnv('TUSK_AUTH_LOCAL', '1');
-    expect(rewrite(proxy(request('/sign-in')))).toBeNull();
-    expect(rewrite(proxy(request('/sign-up')))).toBeNull();
+  });
+
+  it('in suite mode leaves only the two pages that send a person to core, whatever TUSK_AUTH_LOCAL says (RFC 0001 §1)', () => {
+    const rewrite = (response: Response) => response.headers.get('x-middleware-rewrite');
+    vi.stubEnv('TUSK_CORE_URL', 'https://sovereign.example.com');
+    for (const value of ['', 'true']) {
+      vi.stubEnv('TUSK_AUTH_LOCAL', value);
+      for (const path of ['/sign-in', '/sign-up'])
+        expect(rewrite(proxy(request(path))), path).toBeNull();
+      for (const path of ['/forgot-password', '/reset-password'])
+        expect(rewrite(proxy(request(path))), path).toMatch(/\/not-found$/);
+    }
+  });
+
+  it('in suite mode sends someone with no session from /sign-in and /sign-up to core as a redirect, keeping where they were going', () => {
+    vi.stubEnv('TUSK_CORE_URL', 'https://sovereign.example.com');
+    const to = (path: string) => {
+      const reply = proxy(request(path));
+      return reply.status === 307 ? reply.headers.get('location') : null;
+    };
+    expect(to('/sign-in')).toBe('https://tusk.example.com/api/auth/sign-in/sovereign?returnTo=%2F');
+    expect(to('/sign-in?returnTo=%2Finbox')).toBe(
+      'https://tusk.example.com/api/auth/sign-in/sovereign?returnTo=%2Finbox',
+    );
+    expect(to('/sign-up')).toBe(
+      'https://tusk.example.com/api/auth/sign-in/sovereign?prompt=create&returnTo=%2F',
+    );
+    // Another site is not a place to come back to.
+    expect(to('/sign-in?returnTo=https%3A%2F%2Fevil.example')).toBe(
+      'https://tusk.example.com/api/auth/sign-in/sovereign?returnTo=%2F',
+    );
+    // A failure from core is shown by the page, never sent back by itself; someone with a cookie is the page's to check.
+    expect(to('/sign-in?error=sovereign')).toBeNull();
+    const withCookie = proxy(
+      new NextRequest('https://tusk.example.com/sign-in', {
+        headers: { cookie: 'better-auth.session_token=x' },
+      }),
+    );
+    expect(withCookie.status).not.toBe(307);
+    // Standalone mode has its own pages.
+    vi.stubEnv('TUSK_CORE_URL', '');
+    expect(to('/sign-in')).toBeNull();
   });
 
   it('sends the other addresses of Home to the front one for someone with a cookie, and leaves them to the page for anyone else', () => {
@@ -76,7 +121,7 @@ describe('the proxy', () => {
       });
       expect(rewrite(proxy(signedIn)), name).toMatch(/\/home$/);
     }
-    vi.stubEnv('TUSK_AUTH_LOCAL', '1');
+    vi.stubEnv('TUSK_AUTH_LOCAL', 'true');
     // Only for the front address, and only for a cookie that is there: not for another page, an empty value, or a cookie of another name.
     expect(rewrite(proxy(request('/')))).toBeNull();
     expect(

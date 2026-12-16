@@ -91,8 +91,6 @@ export const ROUTES: RouteRule[] = [
   // Where signing out of this session goes once the device has let go: core's sign-out for a session that came from core (auth.md §8), or
   // none. It reads only the session's own sign-in through core.
   { route: '/api/account/sign-out', methods: { GET: { kind: 'account' } } },
-  // Unlinking Sovereign from the session's own account, after the password (DESIGN.md §6).
-  { route: '/api/account/unlink-sovereign', methods: { POST: { kind: 'account' } } },
   // The salt of the sign-in value and whether a password stored before the package can still move (auth.md §4, §8.1): no secret, the
   // same for everyone. Absent, with a 404, without accounts of Tusk's own.
   { route: '/api/sign-in-salt', methods: { GET: { kind: 'public' } } },

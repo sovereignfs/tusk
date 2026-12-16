@@ -1,0 +1,120 @@
+# Epic 20: The suite's sign-in and encryption
+
+## Status
+
+⏳ In progress: 20.1 is done.
+
+## Overview
+
+[RFC 0001](../rfcs/0001-the-suites-sign-in-and-encryption.md), built in its rollout's order: Tusk signs in as the suite does, in two modes that never
+mix, and what people write is encrypted with keys the server never holds, as in Sovereign and Shopper. The age key and the operator key go. One task
+per step of the RFC's rollout, each its own branch.
+
+## Related
+
+[`DESIGN.md`](../../DESIGN.md) §6, §9 · [RFC 0001](../rfcs/0001-the-suites-sign-in-and-encryption.md) · `sovereign`'s `contracts/auth.md`, RFC 0005 and
+`docs/encrypting-an-app.md` · Shopper's RFC 0001
+
+## Tasks
+
+#### ✅ 20.1 — The two modes, and the packages
+
+**Goal:** an instance with a core is in suite mode and signs everyone in through it; one without is standalone, with Tusk's own accounts on the
+suite's forms; nothing mixes the two.
+
+**Design:** §6; RFC 0001 §1. **Depends on:** 2.5, 2.10.
+
+**Technical:**
+
+- `@sovereignfs/auth` 0.7.0 (`prompt=create`), `@sovereignfs/sdk` 2.12.1 (the ID token's signature checked), `@sovereignfs/ui` 0.111.1, pinned.
+- `src/auth/config.ts`: the mode from `TUSK_CORE_*`; `TUSK_AUTH_LOCAL` the contract's boolean, `true` with no core; suite mode wins over it, and the
+  settings it ignores are named once at start-up; no way in stops the server.
+- `/sign-in` and `/sign-up` in suite mode send the browser to core (`src/auth/suite.ts`), show a failure once, and never loop.
+- Linking removed: `SovereignPanel`, `/api/account/unlink-sovereign`, the package's `/sv/link-sovereign` and better-auth's link and unlink.
+
+**Accepts when:** the settings tests hold each mode, the refusal of `1` and `0` and of no way in; an instance with both is in suite mode and has no
+password sign-in; `/sign-in` and `/sign-up` redirect to core, `/sign-up` with `prompt=create`; the ID token signed by an unknown key is refused (an
+expected failure before); `deploy-check.sh sovereign` checks the redirects.
+
+**Done as:** **Settings** (`src/auth/config.ts`): `readBoolean` takes exactly `true` or `false`, defaulting to `true` unless `TUSK_CORE_URL` is named;
+`local` is what was asked and no core; `localIgnored` lists `TUSK_AUTH_LOCAL`, `TUSK_AUTH_SIGNUP` and `TUSK_AUTH_PASSWORD_MIN_LENGTH` when set beside a
+core, and `instrumentation-node.ts` warns once with them. `modeOf(settings)` says which. The proxy's copy (`src/config/edge.ts`) follows the same rule,
+keeps only `/sign-in` and `/sign-up` in suite mode, and **sends a visitor with no session cookie from them to core with a 307 itself**: the page
+has sent its 200 by the time it could, so its own redirect is a browser's, and `curl` or a page with no script would never move. **Pages:** `src/auth/suite.ts` (`toCore`, `suiteStep`: a session goes to its `returnTo`,
+an `?error=` is shown, anything else is redirected, `returnTo` through the package's `safeReturnTo`) and `suite-page.tsx` (the failure, with _Try
+again_); `SignInForm` is standalone's only, without the Sovereign button. **Linking:** the panel, `src/sovereign/unlink.ts` and its route are gone,
+`disabledPaths` turns off `/link-social`, `/unlink-account` and `/sv/link-sovereign`, and Settings, Security shows the password, authenticator app
+and passkeys only in standalone mode. `account_not_linked` now says the account was made before the instance signed in through Sovereign. **Tests:**
+the mixed-mode tests became tests of an instance moved to suite mode, with an account seeded through better-auth's adapter: refused by its address,
+no password route, no link route (`src/auth/sovereign.test.ts`); the browser tests open `/sign-in` and read where it sends them
+(`e2e/sovereign.spec.ts`); the `both` instance is now a suite-mode one. `pnpm-workspace.yaml` loses the exclusions of the old releases. **Also fixed:** `/api/account/delete` now removes the session's cookies with its
+204; in suite mode a cookie left behind sent the next page to core, which, still signed in, made a new account at once.
+
+**Left out:** the manifest's `encryption` field and `offline_access`, which promise a key return that does not exist until 20.2. Moving an instance
+between the modes is not supported (RFC 0001, settled 1); people export first and import after.
+
+#### 📋 20.2 — The vault and the app key
+
+**Goal:** every account has one app key: released by core in suite mode, kept in Tusk's own vault standalone, with a recovery kit and `LockedState`.
+
+**Design:** RFC 0001 §3.1. **Depends on:** 20.1.
+
+**Technical:** the SDK's `appKeys` and `/keys/return`; `AppVault` on `localVault` standalone; the manifest's `encryption` and `offline_access`.
+
+**Accepts when:** a person signs in on a new device and gets their key in both modes; a kit opens it; a locked device shows `LockedState`.
+
+#### 📋 20.3 — The Desk on the app key
+
+**Goal:** every Desk is sealed under the app key, and plain and age-sealed Desks move to it.
+
+**Design:** RFC 0001 §3.2, §7.1, §7.2. **Depends on:** 20.2.
+
+**Technical:** list keys wrapped under the app key, the field cipher kept; the move in the browser, resumable; `src/cipher/identity.ts` and age go.
+
+**Accepts when:** a plain and an age-sealed Desk move with nothing lost, offline devices converge, and no plain field reaches the server.
+
+#### 📋 20.4 — Workspace and board keys
+
+**Goal:** a workspace's content is sealed with keys only its people hold.
+
+**Design:** RFC 0001 §3.3, §3.4, §4. **Depends on:** 20.2.
+
+**Technical:** `content_key` and epochs, sealed to members through the SDK's sharing; operations and activity carry ciphertext; notices name no content.
+
+**Accepts when:** the role matrix passes with sealed content; removing someone makes a new epoch; no notice quotes a title.
+
+#### 📋 20.5 — Publishing, export, import and backup
+
+**Goal:** the features that read content on the server do it in the browser.
+
+**Design:** RFC 0001 §5. **Depends on:** 20.3, 20.4.
+
+**Technical:** `/p/<token>#<key>` drawn in the browser under a nonce; export and import in the browser; backups of ciphertext, restored in the browser.
+
+**Accepts when:** a published board shows to a visitor and its key never reaches the server; a backup restores with the key and not without it.
+
+#### 📋 20.6 — Moving workspaces, and removing the operator key
+
+**Goal:** workspaces written plain or under the operator key move to their own keys, and `TUSK_DB_ENCRYPTION` goes.
+
+**Design:** RFC 0001 §6, §7.3. **Depends on:** 20.4.
+
+**Technical:** a member's browser moves a workspace; `src/workspaces/content.ts`'s operator sealing and `src/crypto/operator*.ts` removed.
+
+**Accepts when:** an instance on the operator key upgrades with nothing lost, and the setting stops the server with what to do.
+
+#### 📋 20.7 — Names and addresses sealed at rest
+
+**Goal:** names and email addresses in the auth store are sealed with the server key.
+
+**Design:** RFC 0001 §2, settled 3. **Depends on:** 20.1, and `@sovereignfs/auth` sealing them (raised in `sovereign`).
+
+**Accepts when:** the auth store holds no plain name or address, and sign-in, reset and adding a person by address still work.
+
+#### 📋 20.8 — The marker test, and a security review
+
+**Goal:** what the server holds is checked for content on all three databases, and the release is reviewed.
+
+**Design:** RFC 0001 §8; `encrypting-an-app.md`. **Depends on:** 20.3–20.7.
+
+**Accepts when:** the marker test passes on sqld, a file and PostgreSQL, and the review's findings are fixed or written down.

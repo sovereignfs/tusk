@@ -27,7 +27,7 @@ The smallest setup of all is one `docker run`, with no Compose:
 ```bash
 docker run -d -p 127.0.0.1:3002:3002 -v tusk:/data \
   -e TUSK_DB_DIALECT=sqlite -e TUSK_SQLITE_URL=file:/data/tusk.db \
-  -e TUSK_URL=https://tusk.example.com -e TUSK_AUTH_LOCAL=1 \
+  -e TUSK_URL=https://tusk.example.com -e TUSK_AUTH_LOCAL=true \
   -e TUSK_AUTH_SECRET="$(openssl rand -base64 48)" -e TUSK_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
   ghcr.io/sovereignfs/tusk
 ```
@@ -59,10 +59,12 @@ TUSK_POSTGRES_URL=postgres://user:password@host:5432/tusk
 `sv app add` hosts Tusk from `sovereign.manifest.json`, which is also the image's label: the instance builds nothing of its own, gives the app a database, and
 tells it where it is. What it sets is the settings above under Tusk's own names: `TUSK_URL`, `TUSK_CORE_URL`, `TUSK_CORE_CLIENT_ID` and
 `TUSK_CORE_CLIENT_SECRET` (or `_FILE`), the database (`TUSK_DB_DIALECT` and its address) and `PORT`, and it makes `TUSK_AUTH_SECRET` and `TUSK_ENCRYPTION_KEY`
-once and keeps them. With `TUSK_AUTH_LOCAL` unset, people sign in through the instance only: there is no password, sign-up or reset to find.
+once and keeps them. With a core set Tusk is in **suite mode**: people sign in through the instance only, `/sign-in` and `/sign-up` send them there, and
+there is no password, sign-up or reset of Tusk's own to find, whatever `TUSK_AUTH_LOCAL` says (Tusk names the settings it ignores once, at start-up).
 
-Sign-up is open there without being set: with the instance as the only way in, it already decides who may sign in, so Tusk gives an account to
-anyone it signs in (`TUSK_AUTH_SIGNUP=closed` turns that off). Mail (`TUSK_SMTP_*`) is not used when there is no password. The instance can end a person's sessions here, and delete their account, by
+The instance decides who may sign in, so Tusk gives an account to anyone it signs in. **An instance that ran standalone and is then given a core** is
+not moved: the accounts made with a password before can no longer sign in. Have people export what they keep in Tusk first (Settings, Data) and import
+it after signing in through the instance. Mail (`TUSK_SMTP_*`) is not used when there is no password. The instance can end a person's sessions here, and delete their account, by
 signed notices to `/api/sovereign/backchannel-logout` and `/api/sovereign/account-deleted`; both are answered only when they carry a token the instance
 signed.
 

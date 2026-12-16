@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { dbAll, dbRun } from '../db/exec';
+import { dbAll } from '../db/exec';
 import { authTable } from '../db/tables';
 import { testTarget } from '../db/test-support';
 import {
@@ -10,7 +10,6 @@ import {
   startFakeSovereign,
 } from './testing/fake-sovereign';
 import { type TestAuth, type TestClient, makeAuth } from './test-support';
-import { totpFor } from './testing/totp';
 import { accountOfSub } from '../sovereign/identity';
 
 /**
@@ -177,21 +176,17 @@ describe(`Sovereign sign-in, open sign-up (${leg})`, () => {
     expect(tables.rows).toEqual([]);
   });
 
-  // **Fails today, and is kept so:** `@sovereignfs/sdk` 2.11's `finishSignIn` does not check the signature of the ID token it takes from
-  // core's token endpoint (openid-client checks it only with `enableNonRepudiationChecks`), though sdk §9.1 says it does. It is the SDK's
-  // to fix; once Tusk is on a release that does, this passes, `fails` must go, and the test holds it.
-  it.fails(
-    'refuses an ID token signed by a key Sovereign does not publish, and leaves no account',
-    async () => {
-      const who = person();
-      const before = (await users(t)).length;
-      const result = await login(t, fake, visitor(t), who, { signWithWrongKey: true });
-      expect(result.signedIn).toBe(false);
-      expect(result.location.searchParams.get('error')).toBeTruthy();
-      expect((await users(t)).length).toBe(before);
-      expect((await users(t)).some((u) => u.email === who.email)).toBe(false);
-    },
-  );
+  // `@sovereignfs/sdk` before 2.11.1 did not check this signature (openid-client checks it only when asked); this test was an expected
+  // failure until Tusk took the release that does.
+  it('refuses an ID token signed by a key Sovereign does not publish, and leaves no account', async () => {
+    const who = person();
+    const before = (await users(t)).length;
+    const result = await login(t, fake, visitor(t), who, { signWithWrongKey: true });
+    expect(result.signedIn).toBe(false);
+    expect(result.location.searchParams.get('error')).toBeTruthy();
+    expect((await users(t)).length).toBe(before);
+    expect((await users(t)).some((u) => u.email === who.email)).toBe(false);
+  });
 
   it('refuses an ID token meant for another client', async () => {
     const result = await login(t, fake, visitor(t), person(), { claims: { aud: 'someone-else' } });
@@ -302,7 +297,30 @@ describe(`Sovereign sign-in, first account only (${leg})`, () => {
   });
 });
 
-describe(`Sovereign beside local sign-in (${leg})`, () => {
+/**
+ * An account of Tusk's own, made while the instance was standalone, as it is in the store after a core is set (RFC 0001 §1): written through
+ * better-auth's adapter, since suite mode has no sign-up of its own to make one with.
+ */
+async function ownAccount(t: TestAuth, email: string): Promise<string> {
+  const context = await t.auth.$context;
+  const user = await context.internalAdapter.createUser(
+    {
+      name: 'Local Ada',
+      email,
+      emailVerified: true,
+    },
+    { method: 'email-password' },
+  );
+  await context.internalAdapter.linkAccount({
+    userId: user.id,
+    providerId: 'credential',
+    accountId: user.id,
+    password: 'a hash made while the instance was standalone',
+  });
+  return user.id;
+}
+
+describe(`an instance that moved from standalone to suite mode (${leg})`, () => {
   let fake: FakeSovereign;
   let t: TestAuth;
   beforeAll(async () => {
@@ -317,20 +335,10 @@ describe(`Sovereign beside local sign-in (${leg})`, () => {
     await fake.close();
   });
 
-  it('does not attach a Sovereign login to a local account because the email address is the same', async () => {
+  it('does not attach a Sovereign login to an account of Tusk’s own because the email address is the same', async () => {
+    // A confirmed address is the strongest case for matching by email, and the package still never does (auth.md §9).
     const email = 'shared@example.com';
-    const signedUp = await visitor(t).post('/api/auth/sign-up/email', {
-      name: 'Local Ada',
-      email,
-      password: 'correct horse battery',
-    });
-    expect(signedUp.status).toBe(200);
-    // An address that has been confirmed is the strongest case for linking by email: it is the
-    // one that better-auth's own safeguards would allow, so what refuses is ours.
-    await dbRun(
-      t.database,
-      sql`UPDATE ${tables(t).user} SET email_verified = ${t.database.dialect === 'postgres' ? true : 1} WHERE email = ${email}`,
-    );
+    await ownAccount(t, email);
     const before = (await users(t)).length;
 
     const result = await login(t, fake, visitor(t), person({ email }));
@@ -340,217 +348,20 @@ describe(`Sovereign beside local sign-in (${leg})`, () => {
     expect((await accounts(t)).some((a) => a.provider_id === 'sovereign')).toBe(false);
   });
 
-  it('still signs a local account in with its password', async () => {
-    const email = 'local-only@example.com';
-    await visitor(t).post('/api/auth/sign-up/email', {
-      name: 'Local',
-      email,
-      password: 'correct horse battery',
-    });
-    const client = visitor(t);
-    const reply = await client.post('/api/auth/sign-in/email', {
-      email,
-      password: 'correct horse battery',
-    });
-    expect(reply.status).toBe(200);
-    expect(client.has('session_token')).toBe(true);
+  it('has no password sign-in for those accounts, and no way to link one to core', async () => {
+    const email = 'own-before@example.com';
+    await ownAccount(t, email);
+    const password = await visitor(t).post('/api/auth/sign-in/email', { email, password: 'x' });
+    expect(password.status).toBe(404);
+    for (const path of ['/api/auth/sv/link-sovereign', '/api/auth/link-social']) {
+      const reply = await visitor(t).post(path, { password: 'x', provider: 'sovereign' });
+      expect(reply.status, path).toBe(404);
+    }
   });
 
   it('lets a Sovereign login with a different email make its own account', async () => {
     const result = await login(t, fake, visitor(t), person());
     expect(result.signedIn).toBe(true);
-  });
-});
-
-const PASSWORD = 'correct horse battery';
-
-describe(`linking a Sovereign account to a local one (${leg})`, () => {
-  let fake: FakeSovereign;
-  let t: TestAuth;
-  beforeAll(async () => {
-    fake = await startFakeSovereign();
-    t = await makeAuth({
-      signUp: 'open',
-      sovereign: { issuer: fake.issuer, clientId: fake.clientId, clientSecret: fake.clientSecret },
-    });
-  });
-  afterAll(async () => {
-    await t.close();
-    await fake.close();
-  });
-
-  /** A local account, signed in. */
-  async function localAccount(email: string, name = 'Local Ada'): Promise<TestClient> {
-    const client = visitor(t);
-    const made = await client.post('/api/auth/sign-up/email', { name, email, password: PASSWORD });
-    expect(made.status).toBe(200);
-    return client;
-  }
-
-  /**
-   * Linking as the package does it (auth.md §8.2): the password first, then to Sovereign as `user`, and back: where the callback sent the
-   * browser, with `link=done`, `taken` or `address`.
-   */
-  async function link(client: TestClient, user: FakeUser): Promise<URL> {
-    fake.signInAs(user);
-    const start = await client.post('/api/auth/sv/link-sovereign', {
-      password: PASSWORD,
-      returnTo: '/settings',
-    });
-    expect(start.status).toBe(200);
-    const authorize = await fetch(start.body.url as string, { redirect: 'manual' });
-    const callback = await client.follow(authorize.headers.get('location') as string);
-    return new URL(callback.headers.get('location') ?? '/', t.settings.url);
-  }
-
-  const providers = async (client: TestClient) =>
-    ((await client.get('/api/auth/list-accounts')).body as { id: string; providerId: string }[])
-      .map((a) => a.providerId)
-      .sort();
-  const sovereignAccounts = async () =>
-    (await accounts(t)).filter((a) => a.provider_id === 'sovereign');
-
-  it('links a Sovereign account from a signed-in session, after the password', async () => {
-    const email = 'link-ok@example.com';
-    const client = await localAccount(email);
-    const who = person({ email });
-    const before = (await users(t)).length;
-
-    const back = await link(client, who);
-    expect(back.pathname).toBe('/settings');
-    expect(back.searchParams.get('link')).toBe('done');
-    expect(await providers(client)).toEqual(['credential', 'sovereign']);
-    expect((await sovereignAccounts()).some((a) => a.account_id === who.sub)).toBe(true);
-    expect((await users(t)).length).toBe(before);
-  });
-
-  it('asks for the password first, and links nothing without it', async () => {
-    const client = await localAccount('link-wrong-password@example.com');
-    const refused = await client.post('/api/auth/sv/link-sovereign', {
-      password: 'not my password at all',
-      returnTo: '/settings',
-    });
-    expect(refused.status).toBe(401);
-    expect(refused.body?.url).toBeUndefined();
-    expect(await providers(client)).toEqual(['credential']);
-  });
-
-  it("then signs that same account in through Sovereign, by the sub, whatever Sovereign's address becomes", async () => {
-    const email = 'link-then-login@example.com';
-    const client = await localAccount(email, 'Local Grace');
-    const who = person({ email, name: "Sovereign's name for her" });
-    await link(client, who);
-    const before = (await users(t)).length;
-
-    const fresh = visitor(t);
-    const result = await login(t, fake, fresh, { ...who, email: `renamed-${email}` });
-    expect(result.signedIn).toBe(true);
-    expect((await users(t)).length).toBe(before);
-    // The account is still the local one: its name and its email are not Sovereign's.
-    const session = (await fresh.get('/api/auth/get-session')).body;
-    expect(session.user).toMatchObject({ email, name: 'Local Grace' });
-  });
-
-  it('refuses a Sovereign account whose address is another account’s here, and links nothing', async () => {
-    const client = await localAccount('link-mine-address@example.com');
-    await localAccount('link-someone-else@example.com');
-    const before = (await sovereignAccounts()).length;
-    const back = await link(client, person({ email: 'link-someone-else@example.com' }));
-    expect(back.searchParams.get('link')).toBe('address');
-    expect(await providers(client)).toEqual(['credential']);
-    expect((await sovereignAccounts()).length).toBe(before);
-  });
-
-  it('refuses a Sovereign identity that is already linked to another account', async () => {
-    const first = await localAccount('link-first@example.com');
-    const second = await localAccount('link-second@example.com');
-    const who = person({ email: 'link-first@example.com' });
-    await link(first, who);
-
-    const back = await link(second, { ...who, email: 'link-second@example.com' });
-    expect(back.searchParams.get('link')).toBe('taken');
-    expect(await providers(second)).toEqual(['credential']);
-    expect(await providers(first)).toContain('sovereign');
-  });
-
-  it('needs a signed-in session: nobody who is not signed in can start it', async () => {
-    const reply = await visitor(t).post('/api/auth/sv/link-sovereign', {
-      password: PASSWORD,
-      returnTo: '/settings',
-    });
-    expect(reply.status).toBe(401);
-    expect(reply.body?.url).toBeUndefined();
-  });
-
-  it('is still refused at sign-in for an address nobody has linked, and the message is the one the page shows', async () => {
-    await localAccount('never-linked@example.com');
-    const result = await login(t, fake, visitor(t), person({ email: 'never-linked@example.com' }));
-    expect(result.signedIn).toBe(false);
-    expect(result.location.searchParams.get('error')).toBe('account_not_linked');
-  });
-
-  it('has no other way to link or unlink: better-auth’s own routes are off', async () => {
-    const client = await localAccount('link-other-ways@example.com');
-    await link(client, person({ email: 'link-other-ways@example.com' }));
-    const row = (
-      (await client.get('/api/auth/list-accounts')).body as { id: string; providerId: string }[]
-    ).find((a) => a.providerId === 'sovereign');
-    const unlink = await client.post('/api/auth/unlink-account', { accountId: got(row).id });
-    expect(unlink.status).toBe(404);
-    const social = await client.post('/api/auth/link-social', {
-      provider: 'sovereign',
-      callbackURL: '/settings',
-    });
-    expect(social.status).toBe(404);
-    expect(await providers(client)).toContain('sovereign');
-  });
-
-  it('lets a person with two-factor on sign in through Sovereign without being asked for a code: Sovereign has its own', async () => {
-    const email = 'link-2fa@example.com';
-    const client = await localAccount(email);
-    // The second step is turned on only for a verified address (auth.md §4); this instance sends no mail.
-    await t.store.run('UPDATE users SET email_verified = ? WHERE email = ?', [
-      t.store.family === 'postgres' ? true : 1,
-      email,
-    ]);
-    const enabled = await client.post('/api/auth/two-factor/enable', { password: PASSWORD });
-    expect(enabled.status).toBe(200);
-    expect(
-      (
-        await client.post('/api/auth/two-factor/verify-totp', {
-          code: await totpFor(enabled.body.totpURI),
-        })
-      ).status,
-    ).toBe(200);
-
-    const who = person({ email });
-    await link(client, who);
-    const fresh = visitor(t);
-    const result = await login(t, fake, fresh, who);
-    expect(result.signedIn).toBe(true);
-    expect((await fresh.get('/api/auth/get-session')).body.user.email).toBe(email);
-  });
-
-  it('gives an account that came in through Sovereign alone no second factor or passkey to set up, and does not refuse one that has a password', async () => {
-    const client = visitor(t);
-    await login(t, fake, client, person());
-    for (const path of [
-      '/api/auth/two-factor/enable',
-      '/api/auth/two-factor/generate-backup-codes',
-      '/api/auth/passkey/generate-register-options',
-    ]) {
-      const reply = path.includes('/passkey/')
-        ? await client.get(path)
-        : await client.post(path, { password: 'x' });
-      expect(reply.status, path).toBe(403);
-      expect(reply.body?.code, path).toBe('NO_PASSWORD_ACCOUNT');
-    }
-    // The same routes for an account with a password are answered by what they are for (here, a wrong password), not by this rule.
-    const withPassword = await localAccount('has-password-2fa@example.com');
-    const asked = await withPassword.post('/api/auth/two-factor/enable', {
-      password: 'not my password',
-    });
-    expect(asked.body?.code).not.toBe('NO_PASSWORD_ACCOUNT');
   });
 });
 
@@ -605,15 +416,7 @@ describe(`Sovereign sign-in when core cannot be reached (${leg})`, () => {
   });
   afterAll(async () => t.close());
 
-  it('starts anyway, answers a Sovereign sign-in with a refusal and not a crash, and signs in with a password as before', async () => {
-    const email = 'core-down@example.com';
-    const made = await visitor(t).post('/api/auth/sign-up/email', {
-      name: 'Local',
-      email,
-      password: 'correct horse battery',
-    });
-    expect(made.status).toBe(200);
-
+  it('starts anyway, and answers a Sovereign sign-in with a refusal and not a crash', async () => {
     const client = visitor(t);
     const start = await client.post('/api/auth/sign-in/social', {
       provider: 'sovereign',
@@ -622,13 +425,6 @@ describe(`Sovereign sign-in when core cannot be reached (${leg})`, () => {
     expect(start.status).toBeGreaterThanOrEqual(400);
     expect(start.body?.url).toBeUndefined();
     expect(client.has('session_token')).toBe(false);
-
-    const password = await client.post('/api/auth/sign-in/email', {
-      email,
-      password: 'correct horse battery',
-    });
-    expect(password.status).toBe(200);
-    expect(client.has('session_token')).toBe(true);
   });
 });
 
@@ -657,14 +453,10 @@ describe(`what Sovereign's notices find here (${leg})`, () => {
     expect(await accountOfSub(t.store, ada.sub)).toBe(account);
   });
 
-  it('does not find a local account by a sub it has not linked', async () => {
+  it('does not find an account of Tusk’s own by a sub it has not linked', async () => {
     const email = 'local-notice@example.com';
-    await visitor(t).post('/api/auth/sign-up/email', {
-      name: 'Local',
-      email,
-      password: 'correct horse battery',
-    });
+    const id = await ownAccount(t, email);
     expect(await accountOfSub(t.store, email)).toBeNull();
-    expect(await accountOfSub(t.store, 'local-notice')).toBeNull();
+    expect(await accountOfSub(t.store, id)).toBeNull();
   });
 });

@@ -14,8 +14,8 @@ which.
 **Tusk**, an app of the Sovereign suite exactly as Fjord is: one app for a person's own work and the work they share. **The Desk** is private and
 offline-first, as plain as Google Tasks; **workspaces** hold shared kanban boards of lists and cards. A Sovereign instance can host it, and it also runs
 fully self-hosted, needing no instance. It replaces two legacy plugins, `sovereignfs/sovereign-plugin-tasks` and `sovereignfs/sovereign-plugin-kanban`.
-It is a PWA on Next.js, with its own database (sqld, a SQLite file or PostgreSQL), signing people in locally, through a Sovereign core, or both, from one
-image. **`clients/web` in `sovereignfs/fjord` is the model:** its `DESIGN.md` §6 for authentication and §14 for the database, and its `CLAUDE.md` for
+It is a PWA on Next.js, with its own database (sqld, a SQLite file or PostgreSQL), signing people in with its own accounts when it runs alone or through the Sovereign core it is part of
+(never both), from one image. **`clients/web` in `sovereignfs/fjord` is the model:** its `DESIGN.md` §6 for authentication and §14 for the database, and its `CLAUDE.md` for
 how it is built.
 
 It was built first as **Tasks**, a task manager alone, and became Tusk on 2026-11-06 (`DESIGN.md` §5.2, §27). **The name and the Desk's tables are changed**

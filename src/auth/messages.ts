@@ -14,10 +14,6 @@ const BY_CODE: Record<string, string> = {
   SIGNUP_CLOSED: 'Sign-up is closed on this instance.',
   UNAUTHORIZED: 'You need to sign in first.',
   SESSION_NOT_FRESH: 'For your security, sign out, sign in again, and then try this once more.',
-  FAILED_TO_UNLINK_LAST_ACCOUNT:
-    'Sovereign is the only way you can sign in here, so it cannot be unlinked.',
-  LINKING_DIFFERENT_EMAILS_NOT_ALLOWED:
-    'That Sovereign account uses a different email address from this account. Both must use the same one.',
   NO_PASSWORD_ACCOUNT: 'This account signs in through Sovereign, which has its own.',
   EMAIL_NOT_VERIFIED:
     'Confirm your email address first: a link was sent to it. Open the link, and you are signed in.',
@@ -51,12 +47,9 @@ const BY_OAUTH_ERROR: Record<string, string> = {
   sovereign: 'Signing in with Sovereign did not complete. Try again.',
   sovereign_email: 'Sovereign did not share an email address, which this app needs.',
   sovereign_refused: 'This account cannot sign in here. Ask whoever runs this instance.',
-  link_taken:
-    'That Sovereign account is already linked to another account here, so nothing was linked.',
-  link_address:
-    'That Sovereign account’s email address belongs to another account here, so nothing was linked.',
+  // Suite mode never matches an account by its address (auth.md §9): an account Tusk made with a password before a core was set stays apart.
   account_not_linked:
-    'There is already an account here with that email address, signed in another way. Sign in with its password instead.',
+    'There is already an account here with that email address, made before this instance signed in through Sovereign. Ask whoever runs it.',
 };
 
 /** A message for the `?error=` on the sign-in page, or null when there is none to show. */

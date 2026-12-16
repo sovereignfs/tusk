@@ -9,7 +9,7 @@ One app for the work you do alone and the work you share, that runs on its own o
 - **Backups** go to a private git repository of yours, by hand or on a schedule. Everything can be exported and imported.
 
 It is a web app that installs like any other (a PWA), with its own database (an sqld service, a SQLite file or PostgreSQL), and people sign in with a
-password, a passkey and an authenticator app, through a Sovereign instance, or both. It replaces the Sovereign tasks and kanban plugins; none of their code
+password, a passkey and an authenticator app when it runs alone, or through the Sovereign instance it is part of. It replaces the Sovereign tasks and kanban plugins; none of their code
 is carried over.
 
 ## What is here, and what is not
@@ -31,7 +31,7 @@ You need Docker, a domain with TLS in front of it, and three values: the address
 ```bash
 docker run -d -p 127.0.0.1:3002:3002 -v tusk:/data \
   -e TUSK_DB_DIALECT=sqlite -e TUSK_SQLITE_URL=file:/data/tusk.db \
-  -e TUSK_URL=https://tusk.example.com -e TUSK_AUTH_LOCAL=1 \
+  -e TUSK_URL=https://tusk.example.com -e TUSK_AUTH_LOCAL=true \
   -e TUSK_AUTH_SECRET="$(openssl rand -base64 48)" -e TUSK_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
   ghcr.io/sovereignfs/tusk
 ```
@@ -56,16 +56,16 @@ a test keeps the two in step.
 
 ### The address, and signing in
 
-| Setting                         | What                                                                                                                                                                      |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TUSK_URL`                      | The address people use: https (http for localhost), no path. Links, cookies, passkeys and the redirect to Sovereign are made from it. Required with any way of signing in |
-| `TUSK_AUTH_LOCAL`               | `1` turns on email and password, passkeys and an authenticator app. Off, their pages and routes do not exist                                                              |
-| `TUSK_AUTH_SECRET`              | 32 characters or more, to sign sessions and tokens. `openssl rand -base64 48`. Required with any way of signing in                                                        |
-| `TUSK_AUTH_SIGNUP`              | `closed`: only the first account. `open`: anyone who can reach the page. The default is `closed`, or `open` when a Sovereign core is the only way in                      |
-| `TUSK_AUTH_PASSWORD_MIN_LENGTH` | The shortest password, 8 to 128. Default 10                                                                                                                               |
-| `TUSK_CORE_URL`                 | Sign in through a Sovereign instance: its address (its OIDC issuer), https. With the next two, all or none                                                                |
-| `TUSK_CORE_CLIENT_ID`           | Tusk's client at that instance                                                                                                                                            |
-| `TUSK_CORE_CLIENT_SECRET`       | Its secret. The redirect address registered there is `<TUSK_URL>/api/auth/callback/sovereign`                                                                             |
+| Setting                         | What                                                                                                                                                                        |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TUSK_URL`                      | The address people use: https (http for localhost), no path. Links, cookies, passkeys and the redirect to Sovereign are made from it. Required                              |
+| `TUSK_AUTH_LOCAL`               | `true` or `false`: standalone mode, Tusk's own accounts with a password, passkeys and an authenticator app. `true` unless a core is set; with a core it is off (suite mode) |
+| `TUSK_AUTH_SECRET`              | 32 characters or more, to sign sessions and tokens. `openssl rand -base64 48`. Required                                                                                     |
+| `TUSK_AUTH_SIGNUP`              | Standalone mode: `closed`, only the first account, or `open`, anyone who can reach the page. The default is `closed`. In suite mode core decides who may sign in            |
+| `TUSK_AUTH_PASSWORD_MIN_LENGTH` | The shortest password, 8 to 128. Default 10                                                                                                                                 |
+| `TUSK_CORE_URL`                 | Suite mode: everyone signs in through a Sovereign instance, its address (its OIDC issuer), https. With the next two, all or none                                            |
+| `TUSK_CORE_CLIENT_ID`           | Tusk's client at that instance                                                                                                                                              |
+| `TUSK_CORE_CLIENT_SECRET`       | Its secret. The redirect address registered there is `<TUSK_URL>/api/auth/callback/sovereign`                                                                               |
 
 ### The database
 

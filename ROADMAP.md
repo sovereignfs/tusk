@@ -164,7 +164,7 @@ It signs in like Fjord in every way, an instance can host it, and a person can l
 | 85  | [2.4](docs/epics/accounts.md)  | Two-factor and passkeys           | P1       | 2.1, 2.7        | ✅     |
 | 86  | [2.8](docs/epics/accounts.md)  | People, and deleting an account   | P1       | 2.7, 16.3, 18.6 | ✅     |
 | 87  | [2.5](docs/epics/accounts.md)  | Sovereign sign-in                 | P1       | 2.1, 15.1       | ✅     |
-| 88  | [2.6](docs/epics/accounts.md)  | Linking a Sovereign identity      | P1       | 2.5, 2.7        | ✅     |
+| 88  | [2.6](docs/epics/accounts.md)  | Linking a Sovereign identity      | P1       | 2.5, 2.7        | ➖     |
 | 89  | [2.9](docs/epics/accounts.md)  | Notices from core                 | P1       | 2.5, 2.8        | ✅     |
 | 90  | [2.10](docs/epics/accounts.md) | Hosting on an instance            | P1       | 1.10, 2.9       | ✅     |
 | 91  | [10.6](docs/epics/backup.md)   | Failures                          | P1       | 8.1, 10.5       | ✅     |
@@ -182,6 +182,21 @@ Ready for a phone, reviewed, documented, released, and on a real instance. **Don
 | 96  | [11.3](docs/epics/release.md)  | Security review                   | P2       | 2.9, 9.3, 10.6, 14.7, 17.5  | ✅     |
 | 97  | [11.4](docs/epics/release.md)  | The release process               | P2       | 1.10                        | ✅     |
 | 98  | [11.5](docs/epics/release.md)  | First release, on a real instance | P2       | 7.7, 11.2, 11.3, 11.4, 13.6 | 📋     |
+
+### Milestone J — The suite's sign-in and encryption
+
+[RFC 0001](docs/rfcs/0001-the-suites-sign-in-and-encryption.md), in its rollout's order: the two modes, then encryption the server cannot read, then the old keys removed. **Done when** the marker test passes on all three databases and the release is reviewed.
+
+| #   | ID                          | Task                                             | Priority | Depends on | Status |
+| --- | --------------------------- | ------------------------------------------------ | -------- | ---------- | ------ |
+| 99  | [20.1](docs/epics/suite.md) | The two modes, and the packages                  | P1       | 2.5, 2.10  | ✅     |
+| 100 | [20.2](docs/epics/suite.md) | The vault and the app key                        | P1       | 20.1       | 📋     |
+| 101 | [20.3](docs/epics/suite.md) | The Desk on the app key                          | P1       | 20.2       | 📋     |
+| 102 | [20.4](docs/epics/suite.md) | Workspace and board keys                         | P1       | 20.2       | 📋     |
+| 103 | [20.5](docs/epics/suite.md) | Publishing, export, import and backup            | P1       | 20.3, 20.4 | 📋     |
+| 104 | [20.6](docs/epics/suite.md) | Moving workspaces, and removing the operator key | P1       | 20.4       | 📋     |
+| 105 | [20.7](docs/epics/suite.md) | Names and addresses sealed at rest               | P2       | 20.1       | 🚧     |
+| 106 | [20.8](docs/epics/suite.md) | The marker test, and a security review           | P1       | 20.3–20.7  | 📋     |
 
 ## Phase 2
 

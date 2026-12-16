@@ -4,17 +4,21 @@ import type { Problem } from '../config';
  * How people sign in (DESIGN.md §6), checked once at start-up with the other settings (`src/config/index.ts`), which is why this reads through
  * a function it is given and not the environment. A wrong setting is a problem that stops the server, and no message carries a value.
  *
- *   TUSK_AUTH_LOCAL                 1 or true: email and password. Off means off: `/sign-in`, `/sign-up` and `/api/auth` answer 404.
- *   TUSK_AUTH_SECRET[_FILE]         32 characters or more, to sign sessions and tokens. Required with local sign-in.
- *   TUSK_AUTH_SIGNUP                `closed` (the default with local sign-in): the first account is made and then sign-up is refused, by the
- *                                    server. `open`: anyone who can reach the page. A self-hoster who forgets is not an open registration.
- *                                    With a core as the only way in the default is `open`: the core decides who may sign in.
+ *   TUSK_AUTH_LOCAL                 `true` or `false` (contracts/env.md): Tusk's own accounts, with a password, passkeys and an authenticator app.
+ *                                    `true` by default with no core, `false` with one. `1` and `0` are refused. Off means off: the pages and routes
+ *                                    of Tusk's own accounts answer 404.
+ *   TUSK_AUTH_SECRET[_FILE]         32 characters or more, to sign sessions and tokens. Required in either mode.
+ *   TUSK_AUTH_SIGNUP                for Tusk's own accounts. `closed` (the default in standalone mode): the first account is made and then
+ *                                    sign-up is refused, by the server. `open`: anyone who can reach the page. A self-hoster who forgets is not an
+ *                                    open registration. In suite mode the core decides who may sign in, and the default is `open`.
  *   TUSK_AUTH_PASSWORD_MIN_LENGTH   the shortest password, 10 by default.
  *   TUSK_URL                        the address people use; required with either way (links, cookies, passkeys and the redirect are made from it).
  *   TUSK_CORE_URL, TUSK_CORE_CLIENT_ID, TUSK_CORE_CLIENT_SECRET[_FILE]
- *                                   Sovereign sign-in, through a core (DESIGN.md §6): all three or none. Either way, or both, can be on.
+ *                                   Sovereign sign-in, through a core (DESIGN.md §6): all three or none.
  *
- * With none of the ways on there is no sign-in at all, and the other settings here are not read.
+ * **One way in, never both** (RFC 0001 §1): with a core it is **suite mode**, through core only; without, **standalone mode**, Tusk's own accounts.
+ * An instance that sets both starts in suite mode, with Tusk's own accounts off, and says so once at start-up (`localIgnored`), naming the settings
+ * to remove. An instance with neither way in does not start (auth.md §5).
  */
 export interface AuthSettings {
   /** The address people use, an origin with no path. */
@@ -22,11 +26,17 @@ export interface AuthSettings {
   readonly secret: string;
   readonly signUp: 'open' | 'closed';
   readonly passwordMinLength: number;
-  /** Email and password, passkeys and an authenticator app are on. Off means off: their pages and routes answer 404. */
+  /** Tusk's own accounts are on (standalone mode): a password, passkeys and an authenticator app. Never on with `sovereign`. */
   readonly local: boolean;
-  /** Sign-in through a core, or `undefined` when it is not set up. */
+  /** `TUSK_AUTH_LOCAL` was on beside a core, and is off: suite mode wins. The settings that do nothing now, to say once at start-up. */
+  readonly localIgnored?: readonly string[];
+  /** Sign-in through a core (suite mode), or `undefined` when it is not set up (standalone mode). */
   readonly sovereign: SovereignSettings | undefined;
 }
+
+/** Which of the two modes an instance is in (RFC 0001 §1): through a core, or with Tusk's own accounts. */
+export const modeOf = (settings: AuthSettings): 'suite' | 'standalone' =>
+  settings.sovereign ? 'suite' : 'standalone';
 
 export interface SovereignSettings {
   /** Core's address, its OIDC issuer: an origin, with no path. Its discovery document is at `/.well-known/openid-configuration` under it. */
@@ -60,10 +70,27 @@ export function resolveAuth(
   url: string | undefined,
   problems: Problem[],
 ): AuthSettings | undefined {
-  const local = readFlag(read, 'TUSK_AUTH_LOCAL', problems);
+  // The contract's default (auth.md §5): Tusk's own accounts unless a core is named. A core named only in part is a problem of its own.
+  const coreNamed = read('TUSK_CORE_URL') !== undefined;
+  const asked = readBoolean(read, 'TUSK_AUTH_LOCAL', !coreNamed, problems);
   const sovereign = resolveSovereign(read, problems);
-  if (!local && !sovereign) return undefined;
-  const why = local ? 'TUSK_AUTH_LOCAL is on' : 'Sovereign sign-in is set';
+  if (!asked && !sovereign) {
+    if (!coreNamed && read('TUSK_AUTH_LOCAL') === 'false') {
+      problems.push(
+        'TUSK_AUTH_LOCAL is false and no core is set (TUSK_CORE_URL), so nobody could sign in. Remove TUSK_AUTH_LOCAL, or set up a core.',
+      );
+    }
+    return undefined;
+  }
+  // Suite mode wins: a core is the way in, never beside Tusk's own accounts.
+  const local = asked && !sovereign;
+  const localIgnored =
+    asked && sovereign
+      ? ['TUSK_AUTH_LOCAL', 'TUSK_AUTH_SIGNUP', 'TUSK_AUTH_PASSWORD_MIN_LENGTH'].filter(
+          (name) => read(name) !== undefined,
+        )
+      : undefined;
+  const why = local ? 'Tusk signs people in with its own accounts' : 'Sovereign sign-in is set';
 
   if (url === undefined && read('TUSK_URL') === undefined) {
     problems.push(
@@ -80,8 +107,8 @@ export function resolveAuth(
     );
   }
 
-  // Unset, it is closed, unless a core is the only way in: then the core already decides who may sign in, and closed would admit only the
-  // first of its people (contracts/app-manifest.md §4 in sovereignfs/sovereign).
+  // Unset, it is closed in standalone mode. In suite mode the core already decides who may sign in, and the setting is for Tusk's own
+  // sign-ups, which suite mode has none of (contracts/app-manifest.md §4 in sovereignfs/sovereign).
   const rawSignUp = (read('TUSK_AUTH_SIGNUP') ?? '').toLowerCase() || (local ? 'closed' : 'open');
   if (rawSignUp !== 'open' && rawSignUp !== 'closed') {
     problems.push('TUSK_AUTH_SIGNUP is open or closed.');
@@ -102,7 +129,15 @@ export function resolveAuth(
   if (secret.length < MIN_SECRET_LENGTH || (rawSignUp !== 'open' && rawSignUp !== 'closed')) {
     return undefined;
   }
-  return { url, secret, signUp: rawSignUp, passwordMinLength, local, sovereign };
+  return {
+    url,
+    secret,
+    signUp: rawSignUp,
+    passwordMinLength,
+    local,
+    ...(localIgnored && localIgnored.length > 0 ? { localIgnored } : {}),
+    sovereign,
+  };
 }
 
 /**
@@ -158,11 +193,15 @@ function isLocalHost(hostname: string): boolean {
   );
 }
 
-/** A switch is 1 or true to be on, 0 or false (or nothing) to be off; anything else is a mistake and is not guessed at. */
-function readFlag(read: Read, name: string, problems: Problem[]): boolean {
-  const value = read(name)?.toLowerCase();
-  if (value === undefined || value === '0' || value === 'false') return false;
-  if (value === '1' || value === 'true') return true;
-  problems.push(`${name} is 1 or 0.`);
-  return false;
+/**
+ * A boolean of the contract (contracts/env.md): exactly `true` or `false`, and `fallback` when it is not given. Anything else, `1` and `0` among
+ * it, is a mistake and is not guessed at.
+ */
+function readBoolean(read: Read, name: string, fallback: boolean, problems: Problem[]): boolean {
+  const value = read(name);
+  if (value === undefined) return fallback;
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  problems.push(`${name} is true or false.`);
+  return fallback;
 }

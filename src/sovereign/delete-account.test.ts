@@ -124,6 +124,14 @@ describe(`deleting the account over HTTP (${leg})`, () => {
     await t.auth.store.run("DELETE FROM rate_limits WHERE key LIKE 'confirm-password|%'");
     const done = await r.remove(post(t.grace, { password: PASSWORD }));
     expect(done.status).toBe(204);
+    // The session's cookie goes with it, so that nothing takes a cookie left behind for a session.
+    const removed = done.headers.getSetCookie();
+    expect(removed.some((c) => c.startsWith('better-auth.session_token=; Max-Age=0'))).toBe(true);
+    expect(
+      removed.some(
+        (c) => c.startsWith('__Secure-better-auth.session_token=;') && c.includes('Secure'),
+      ),
+    ).toBe(true);
     expect(await users()).toEqual([t.ada.id]);
     const lists = await dbAll<{ n: number | string }>(
       database,

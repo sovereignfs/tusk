@@ -6,6 +6,29 @@ All notable changes to Tusk are recorded here. The format follows [Keep a Change
 Each version's section is also its GitHub release notes. It is written in the change that sets the version, dated that day, and a promotion
 titled `Release vX.Y.Z` is refused without it (RELEASING.md).
 
+## [Unreleased]
+
+**Before upgrading:** `TUSK_AUTH_LOCAL` takes only `true` or `false`, and `1` or `0` now stops Tusk at start: change it or remove it. An instance that
+signs in through Sovereign and also had its own accounts now signs in through Sovereign only, and those accounts can no longer sign in: have their
+people export what they keep in Tusk first (Settings, Data), and import it after signing in through Sovereign.
+
+### Changed
+
+- **Two ways to run, never both** ([RFC 0001](docs/rfcs/0001-the-suites-sign-in-and-encryption.md)): given a Sovereign core, Tusk signs everyone in
+  through it; without one, it has its own accounts. Signing in or signing up on an instance with a core goes straight to Sovereign, and making an
+  account there is Sovereign's sign-up. An instance set up with both says once at start-up which settings it ignores.
+- `TUSK_AUTH_LOCAL` is on by default when there is no core. An instance with no way to sign in stops at start, saying so.
+- On `@sovereignfs/auth` 0.7.0, `@sovereignfs/sdk` 2.12.1 and `@sovereignfs/ui` 0.111.1.
+
+### Removed
+
+- Linking a Sovereign account to an account of Tusk's own, in Settings, Security, and unlinking it.
+
+### Fixed
+
+- A sign-in through Sovereign whose ID token is signed by a key Sovereign does not publish is refused (the SDK now checks the signature).
+- Deleting your account removes the session's cookie from the browser too.
+
 ## [0.6.0] - 2026-11-23
 
 **Before upgrading:** take a backup. Every session open at the upgrade ends, and each person signs in once more. The move of the sign-in's tables

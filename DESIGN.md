@@ -224,37 +224,42 @@ What was built as Tasks becomes the Desk, and the app is renamed. The roadmap's 
 
 ## 6. Authentication
 
-**Identical to Fjord Web's §6, and read that for the detail.** The flows, the rules and the tests are the same; this section records what it means here,
-with `TUSK_` for `FJORD_`.
+**The suite's sign-in, in two modes that never mix** ([RFC 0001](docs/rfcs/0001-the-suites-sign-in-and-encryption.md) §1, as Shopper has it). Built on
+**`@sovereignfs/auth`** (since 0.6.0; `sovereign`'s auth.md): better-auth on the package's preset, in a store of its own (§23), opened again in the
+package's shape (`src/auth/store.ts`) and moved onto the package's tables at every start (`src/auth/migrate.ts`). The mode is decided by the settings,
+once, at start-up (`src/auth/config.ts`):
 
-Built on **the suite's `@sovereignfs/auth`** (since 0.6.0; `sovereign`'s auth.md): better-auth on the package's preset, in a store of its own (§23),
-opened again in the package's shape (`src/auth/store.ts`) and moved onto the package's tables at every start (`src/auth/migrate.ts`). Which methods are
-offered is set by the environment, so an instance can run either or both:
+| Mode                                                                                            | Who signs in, and how                                                                                                                                                                                                                                       |
+| ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Suite mode** (`TUSK_CORE_URL`, `TUSK_CORE_CLIENT_ID`, `TUSK_CORE_CLIENT_SECRET`, all or none) | Everyone, through core: the package's `./core` on the SDK's steps, authorization code with PKCE S256. `TUSK_CORE_URL` is the instance's own address, with no path. Redirect address `<TUSK_URL>/api/auth/callback/sovereign`; scopes `openid profile email` |
+| **Standalone mode** (no core; `TUSK_AUTH_LOCAL`, `true` by default)                             | Everyone, with Tusk's own accounts: email and password, passkeys, and an authenticator app with ten backup codes, on the design system's forms (`SignInForm`, `SignUpForm`), as core's and Shopper's                                                        |
 
-| Method        | Enabled by                                                                     | What                                                                                                                                                                                                                                                             |
-| ------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Local**     | `TUSK_AUTH_LOCAL=1`                                                            | Email and password, passkeys, and an authenticator app with ten backup codes. Off means off: `/sign-in`, `/sign-up` and the package's routes for them answer 404                                                                                                 |
-| **Sovereign** | `TUSK_CORE_URL`, `TUSK_CORE_CLIENT_ID`, `TUSK_CORE_CLIENT_SECRET`, all or none | OIDC against a core, through the package's `./core` on the SDK's steps: authorization code with PKCE S256. `TUSK_CORE_URL` is the instance's own address, with no path. Redirect address `<TUSK_URL>/api/auth/callback/sovereign`; scopes `openid profile email` |
-
+- **In suite mode `/sign-in` and `/sign-up` render nothing of their own** (`src/auth/suite.ts`, `suite-page.tsx`): someone with a session goes to
+  `returnTo` (a path on Tusk, `/` otherwise); anyone else is sent at once to `/api/auth/sign-in/sovereign`, and `/sign-up` asks core for `prompt=create`,
+  core's sign-up. A return from core with `?error=` is shown once, with _Try again_, and never sent back by itself, so a failure there cannot loop. The other
+  pages of Tusk's own accounts (`/forgot-password`, `/reset-password`) and their routes answer 404.
+- **An instance set up with both is in suite mode,** and says once at start-up which settings it ignores. An account made with a password before a core was
+  set cannot sign in there, and none is ever matched to a Sovereign login by its address (`account_not_linked`); moving an instance between the modes is
+  not supported, and people export first and import after (RFC 0001, settled 1). **Nothing links an account of Tusk's own to core:** the package's route and
+  better-auth's link and unlink are off.
+- **`TUSK_AUTH_LOCAL` is the contract's boolean,** exactly `true` or `false` (`contracts/env.md`); `1` and `0` stop the server. An instance with neither way in
+  does not start (auth.md §5).
 - **The server never receives a password.** The page derives a sign-in value from it, the address and the instance's vault id (`/api/sign-in-salt`), and
-  checks the length itself; changing it, the authenticator app's steps, linking, unlinking and deleting the account send sign-in values too. A password
-  stored before 0.6.0 (a hash of the password itself) moves at its next sign-in, for 90 days.
+  checks the length itself; changing it, the authenticator app's steps and deleting the account send sign-in values too. A password stored before 0.6.0 (a
+  hash of the password itself) moves at its next sign-in, for 90 days.
 - **The server refuses to start on a setting that is wrong:** a short `TUSK_AUTH_SECRET`, a non-https `TUSK_URL` (localhost aside), a partial set of
-  `TUSK_CORE_*`, an SMTP host with no sender.
-- **Who may sign up** is `TUSK_AUTH_SIGNUP`: `closed`, where the first account is made and then sign-up is refused, by the server; or `open`. Unset, it is `closed`, or `open` when a Sovereign core is the only way in. It is for Tusk's own accounts: whoever core signs in gets one, since the core decides who may sign in.
-  One policy for both methods, in the user-creation hook. An instance sets `open`, since there the instance decides who may sign in. With sign-up
-  closed, the people a self-hoster wants in their workspaces are made by opening it for a while; invitations are phase 2 (§25.5).
-- **Email is optional.** With `TUSK_SMTP_*`, an address must be verified before first sign-in and a forgotten password is reset by a single-use link.
-  Without it, sign-up is immediate and no screen offers a reset.
+  `TUSK_CORE_*`, a `TUSK_AUTH_LOCAL` that is not `true` or `false`, an SMTP host with no sender.
+- **Who may sign up** in standalone mode is `TUSK_AUTH_SIGNUP`: `closed` (the default), where the first account is made and then sign-up is refused, by the
+  server; or `open`. In suite mode whoever core signs in gets an account, since the core decides who may sign in. The policy is in the user-creation hook.
+  With sign-up closed, the people a self-hoster wants in their workspaces are made by opening it for a while; invitations are phase 2 (§25.5).
+- **Email is optional,** and standalone mode's. With `TUSK_SMTP_*`, an address must be verified before first sign-in and a forgotten password is reset by a
+  single-use link. Without it, sign-up is immediate and no screen offers a reset.
 - **A Sovereign account is identity, not authorization.** Identity is its `sub`, stored as the better-auth account id. `email` and `name` are copied
   when the account is made and not overwritten after.
-- **No implicit linking.** A Sovereign login whose email is a local account's is refused, until the person links the two from a signed-in session,
-  after the password, and only when the Sovereign account's address is no other account's here. Unlinking asks for the password too
-  (`/api/account/unlink-sovereign`), and can never remove an account's last way to sign in.
 - **A session through core follows core's.** It is checked against core every hour, and signing out of it goes through core, which decides whether it
   ends core's session too. A notice that names one core session ends only the sessions that came from it.
 - **The second step needs a confirmed address**, which an instance without mail cannot confirm: there, Settings says so instead of offering it.
-- **Two-factor is the password's.** A person with Tusk two-factor who links Sovereign is not asked for the Tusk code when signing in through it.
+- **Settings, Security** shows the password, the authenticator app and passkeys in standalone mode, and in suite mode says that Sovereign has them.
 - **Tested the same way:** auth flows over real requests through `auth.handler` on all three databases, a strict fake Sovereign, a recording of a real
   instance's discovery document, and every security behaviour seen to fail with it switched off.
 
@@ -1119,14 +1124,14 @@ ones the phone will use, and the shell can swap its sidebar for the footer below
 One dialog, from the avatar menu, at `/account?section=`: over the page on a desktop and a full page on a phone, as Fjord's `/account` is
 (`app/@modal`).
 
-| Section           | What                                                                                                                                                                  |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Profile**       | Name, email, avatar. The name and avatar are what workspaces see                                                                                                      |
-| **Security**      | Password, two-factor, passkeys, linking Sovereign, signed-in devices, as Fjord's. An account that came through Sovereign has no password, two-factor or passkey parts |
-| **Preferences**   | Theme, first day of the week, how My workspaces are sorted                                                                                                            |
-| **Notifications** | Phase 1: what the Inbox tells you about, each on or off. Push and email are added in phase 2                                                                          |
-| **Data**          | Export and import (§20); backup (§21); encryption of the Desk (§9); published boards (§14.6); last synced; delete account (§22)                                       |
-| **Activity**      | What the person did across their boards, newest first, from §15.6, and when they last signed in on each device                                                        |
+| Section           | What                                                                                                                                            |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Profile**       | Name, email, avatar. The name and avatar are what workspaces see                                                                                |
+| **Security**      | Password, two-factor, passkeys and signed-in devices in standalone mode; in suite mode the devices, and a line that Sovereign has the rest (§6) |
+| **Preferences**   | Theme, first day of the week, how My workspaces are sorted                                                                                      |
+| **Notifications** | Phase 1: what the Inbox tells you about, each on or off. Push and email are added in phase 2                                                    |
+| **Data**          | Export and import (§20); backup (§21); encryption of the Desk (§9); published boards (§14.6); last synced; delete account (§22)                 |
+| **Activity**      | What the person did across their boards, newest first, from §15.6, and when they last signed in on each device                                  |
 
 Settings shows only what can work here: no encryption choice in operator-key mode, no backup without `TUSK_ENCRYPTION_KEY`, each with a sentence saying
 why. All of it needs a network.
@@ -1402,7 +1407,7 @@ One image, and three ways to run it, as Fjord:
 ```bash
 # The smallest: one container, a file, no other service
 docker run -v tusk:/data -e TUSK_DB_DIALECT=sqlite -e TUSK_SQLITE_URL=file:/data/tusk.db \
-  -e TUSK_URL=https://tusk.example.com -e TUSK_AUTH_LOCAL=1 -e TUSK_AUTH_SECRET=… -e TUSK_ENCRYPTION_KEY=… ghcr.io/sovereignfs/tusk
+  -e TUSK_URL=https://tusk.example.com -e TUSK_AUTH_LOCAL=true -e TUSK_AUTH_SECRET=… -e TUSK_ENCRYPTION_KEY=… ghcr.io/sovereignfs/tusk
 ```
 
 - **`deploy/`** has Compose files for sqld (the default), a file and PostgreSQL, with a README and `.env.example`. `scripts/deploy-check.sh` brings each
@@ -1531,6 +1536,7 @@ Decisions from the turn to Tusk (2026-11-06) come first; those carried over from
 
 | Decision                                                                                                                                        | Why                                                                                                                               | Rejected                                                                                |
 | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Two modes of signing in, never mixed: suite mode through core, standalone with Tusk's own accounts; linking removed (2026-12-17, RFC 0001)      | The suite's direction, as Shopper has it: one sign-in in every app, one key source per instance for encryption (RFC 0001 §3)      | Local and core on one instance, linked from Settings                                    |
 | A list's wrapped key is a field of the list's own row (`key`), not a table of its own (2026-11-07)                                              | It rides the sync, purge, tombstone and convergence code unchanged; a table would have needed a second stream with its own cursor | A `list_key` table with its own `seq`, as §23.3 first said                              |
 | Tasks becomes **Tusk**, one app for the Desk and shared kanban boards, replacing the tasks and kanban plugins (2026-11-06)                      | The owner's direction. One place for personal and shared work                                                                     | Two apps; kanban as a later phase of Tasks                                              |
 | The name changes everywhere: package, `TUSK_` settings, databases, cookie, IndexedDB, manifest, image, repository (2026-11-06)                  | The owner's direction. Nothing is released, so nothing needs migrating                                                            | Keeping `tasks` inside and Tusk outside                                                 |
@@ -1568,7 +1574,7 @@ Decisions from the turn to Tusk (2026-11-06) come first; those carried over from
 | Whole-card drag with no handle on the web; between lists by menu on a phone (2026-11-06)                                                        | The kanban plugin's settled interaction model                                                                                     | A handle on every card; drag on a carousel                                              |
 | The web first, laying the phone's foundations; the phone's screens in phase 2 (2026-11-06)                                                      | The owner's direction                                                                                                             | Both together                                                                           |
 | An app of the suite exactly like Fjord: runs alone or hosted (2026-11-05)                                                                       | The owner's direction                                                                                                             | Hosted only, as the scaffold makes it                                                   |
-| Auth identical to Fjord: better-auth, local and Sovereign, linking by `sub` from a session                                                      | The owner's direction; one set of rules across the suite                                                                          | The SDK's `nextAuth`, which needs a core                                                |
+| Auth identical to Fjord: better-auth, local and Sovereign, linking by `sub` from a session (superseded on 2026-12-17 by the two modes)          | The owner's direction; one set of rules across the suite                                                                          | The SDK's `nextAuth`, which needs a core                                                |
 | sqld, a file or PostgreSQL, through Drizzle, as Fjord (2026-11-05)                                                                              | The owner's direction; running alone wants SQLite                                                                                 | PostgreSQL only                                                                         |
 | The Desk offline-first from the first screen (2026-11-05)                                                                                       | The owner's direction: sync and conflicts in the background with no effect on the experience                                      | Server actions and a client cache; offline as a later release                           |
 | Browser actions produce field-level changes; the server checks structure and stamps order                                                       | It is the only form that also works on ciphertext, and it unifies the modes                                                       | The same operations run on both sides                                                   |

@@ -6,7 +6,6 @@ import { changePassword } from '@sovereignfs/auth/client';
 import { authClient, deriveForSignIn } from '../auth/client';
 import { Alert, Button, FormField, Input } from '@sovereignfs/ui';
 import { PasskeysPanel } from './PasskeysPanel';
-import { SovereignPanel } from './SovereignPanel';
 import { TwoFactorPanel } from './TwoFactorPanel';
 import styles from './Account.module.css';
 
@@ -40,27 +39,26 @@ export function deviceName(userAgent: string | null | undefined): string {
 }
 
 /**
- * Settings, Security (DESIGN.md §19): the password, which asks for the old one and ends every other session, and the devices this account is signed in
- * on, each of which can be signed out from here. Both need a connection, and say so when there is none.
+ * Settings, Security (DESIGN.md §19). In standalone mode: the password, which asks for the old one and ends every other session, the authenticator app
+ * and passkeys. In suite mode a person signs in through Sovereign, which has all of those (RFC 0001 §1). Either way, the devices this account is signed in
+ * on, each of which can be signed out from here. They need a connection, and say so when there is none.
  */
 export function SecuritySection({
   passwordMinLength,
+  suite,
   hasPassword,
-  sovereign,
   email,
-  result,
 }: {
   passwordMinLength: number;
-  /** The account has a password. One that came in through Sovereign alone has none, and so no password, authenticator app or passkeys to manage. */
+  /** Suite mode: everyone signs in through core, whatever the account had before. */
+  suite: boolean;
+  /** The account has a password, and so an authenticator app and passkeys to manage. */
   hasPassword: boolean;
-  /** Sovereign sign-in is set up on this instance: whether this account has it linked (its row's id), or null. Absent where it is not set up. */
-  sovereign: { linkedAccountId: string | null } | undefined;
   email: string;
-  result: { linked: boolean; unlinked: boolean; error: string | null };
 }) {
   return (
     <>
-      {hasPassword ? (
+      {!suite && hasPassword ? (
         <>
           <PasswordForm minLength={passwordMinLength} email={email} />
           <TwoFactor email={email} />
@@ -75,14 +73,6 @@ export function SecuritySection({
           </p>
         </div>
       )}
-      {sovereign ? (
-        <SovereignPanel
-          linked={sovereign.linkedAccountId !== null}
-          canUnlink={hasPassword}
-          email={email}
-          result={result}
-        />
-      ) : null}
       <Devices />
     </>
   );

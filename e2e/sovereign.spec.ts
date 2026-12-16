@@ -3,9 +3,10 @@ import { signOut } from './helpers';
 import { PORTS } from './ports';
 
 /**
- * Signing in through Sovereign (task 2.5, DESIGN.md §6), a fake one (`e2e/fake-sovereign-server.ts`), on two instances of their own: one that takes only
- * Sovereign and only its first account, and one that takes both ways and anyone (their ports are in `e2e/ports.ts`). The instances keep their accounts between the two browsers,
- * so each test is the same whichever runs first: the same person signs in as the same account, and a stranger is turned away either way.
+ * Suite mode (RFC 0001 §1, DESIGN.md §6): signing in through Sovereign, a fake one (`e2e/fake-sovereign-server.ts`), on two instances of their own: one
+ * set up with a core and only its first account, and one set up with a core and Tusk's own accounts too, which suite mode wins (their ports are in
+ * `e2e/ports.ts`). The instances keep their accounts between the two browsers, so each test is the same whichever runs first: the same person signs in
+ * as the same account, and a stranger is turned away either way.
  */
 const SOVEREIGN = `http://localhost:${PORTS.sovereign}`;
 const BOTH = `http://localhost:${PORTS.both}`;
@@ -20,38 +21,54 @@ async function nextPersonIs(page: Page, who: { sub: string; email: string; name?
 }
 
 /**
- * Starts the sign-in at Sovereign. Sign-in is rate-limited, three tries in ten seconds from one address, and both browsers reach these instances from the same
- * one: when told so, wait it out and go again, as a person would.
+ * Signs in at Sovereign: in suite mode, opening `/sign-in` is all it takes, since the page sends the browser to core and core sends it back. Sign-in is
+ * rate-limited, three tries in ten seconds from one address, and both browsers reach these instances from the same one: when told so, wait it out and
+ * go again, as a person would.
  */
-async function throughSovereign(page: Page) {
-  const button = page.getByRole('button', { name: 'Sign in with Sovereign' });
+async function throughSovereign(page: Page, path = '/sign-in') {
   // A limited start of the sign-in through core is the package's route answering itself, a page of its own (auth.md §8).
   const limited = page.getByText(/Too many (tries|attempts|requests)/);
   for (let attempt = 0; attempt < 3; attempt++) {
-    await button.click();
+    // With a cookie whose session has ended the page is sent, and it moves the browser on to core itself, which WebKit reports as an interrupted
+    // navigation: that is the page working, and what follows is waited for below.
+    await page.goto(path).catch((error: Error) => {
+      if (!/interrupted by another navigation/.test(error.message)) throw error;
+    });
     await expect(
       limited
         .or(page.getByRole('button', { name: 'User menu' }))
-        .or(page.getByText(/Sign-up is closed|already an account/)),
+        .or(page.getByText(/already an account/)),
     ).toBeVisible();
     if (!(await limited.isVisible())) return;
     await page.waitForTimeout(10_500);
-    if (!(await button.isVisible())) await page.goBack();
   }
 }
 
-test.describe('an instance that signs in through Sovereign only', () => {
+/** Where a page sends the browser, read without following it. */
+async function sentTo(page: Page, path: string): Promise<string | null> {
+  const reply = await page.request.get(path, { maxRedirects: 0 });
+  if (reply.status() < 300 || reply.status() >= 400) return null;
+  // The proxy writes the whole address; what is compared is the path and query on Tusk.
+  const location = new URL(reply.headers()['location'] ?? '', reply.url());
+  return `${location.pathname}${location.search}`;
+}
+
+test.describe('an instance in suite mode', () => {
   test.use({ baseURL: SOVEREIGN, viewport: { width: 1280, height: 800 } });
   test.describe.configure({ mode: 'serial', timeout: 90_000 });
 
-  test('offers Sovereign and nothing of the local ways, which are not there to find', async ({
+  test('sends /sign-in and /sign-up straight to Sovereign, and has none of the pages of Tusk’s own accounts', async ({
     page,
   }) => {
-    await page.goto('/sign-in');
-    await expect(page.getByRole('button', { name: 'Sign in with Sovereign' })).toBeVisible();
-    await expect(page.getByLabel('Password')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /passkey/i })).toHaveCount(0);
-    for (const path of ['/sign-up', '/forgot-password', '/reset-password']) {
+    expect(await sentTo(page, '/sign-in')).toBe('/api/auth/sign-in/sovereign?returnTo=%2F');
+    expect(await sentTo(page, '/sign-in?returnTo=%2Finbox')).toBe(
+      '/api/auth/sign-in/sovereign?returnTo=%2Finbox',
+    );
+    // Making an account is core's sign-up (`prompt=create`).
+    expect(await sentTo(page, '/sign-up')).toBe(
+      '/api/auth/sign-in/sovereign?prompt=create&returnTo=%2F',
+    );
+    for (const path of ['/forgot-password', '/reset-password']) {
       expect((await page.goto(path))?.status(), path).toBe(404);
     }
   });
@@ -60,7 +77,6 @@ test.describe('an instance that signs in through Sovereign only', () => {
     page,
   }) => {
     await nextPersonIs(page, FIRST);
-    await page.goto('/sign-in');
     await throughSovereign(page);
     await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible();
     await page.getByRole('button', { name: 'User menu' }).click();
@@ -70,7 +86,6 @@ test.describe('an instance that signs in through Sovereign only', () => {
 
     // Signing out ends this session, and not Sovereign's: the next sign-in does not ask for anything again here, and is the same account.
     await signOut(page);
-    await page.goto('/sign-in');
     await throughSovereign(page);
     await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible();
     await signOut(page);
@@ -81,26 +96,29 @@ test.describe('an instance that signs in through Sovereign only', () => {
     page,
   }) => {
     await nextPersonIs(page, SECOND);
-    await page.goto('/sign-in');
     await throughSovereign(page);
     await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible();
     await signOut(page);
   });
 
   // A sign-in through core that did not complete, declined at Sovereign included, comes back with the package's one word for it (auth.md §8).
-  test('a person whose sign-in at Sovereign did not complete is told so and is not signed in', async ({
+  test('a person whose sign-in at Sovereign did not complete is told so, once, and is not sent back by itself', async ({
     page,
   }) => {
     await page.goto('/sign-in?error=sovereign');
+    await expect(page).toHaveURL(/\/sign-in\?error=sovereign/);
     await expect(page.getByText(/did not complete/)).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Try again' })).toHaveAttribute(
+      'href',
+      '/api/auth/sign-in/sovereign?returnTo=%2F',
+    );
     await expect(page.getByRole('button', { name: 'User menu' })).toHaveCount(0);
   });
 
-  test('an account that came in through Sovereign has no password to manage, and cannot unlink its only way in', async ({
+  test('an account that came in through Sovereign has no password, authenticator app or passkeys to manage here', async ({
     page,
   }) => {
     await nextPersonIs(page, FIRST);
-    await page.goto('/sign-in');
     await throughSovereign(page);
     await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible();
 
@@ -109,8 +127,9 @@ test.describe('an instance that signs in through Sovereign only', () => {
     await expect(page.getByRole('button', { name: 'Change password' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Set up an authenticator app' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Add a passkey' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Unlink Sovereign' })).toBeDisabled();
-    await expect(page.getByText('only way you can sign in')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Link Sovereign|Unlink Sovereign/ })).toHaveCount(
+      0,
+    );
     await signOut(page);
   });
 
@@ -135,7 +154,6 @@ test.describe('an instance that signs in through Sovereign only', () => {
     page.request.post('/api/sovereign/account-deleted', { form: { account_deleted_token: token } });
   async function signInAs(page: Page, who: { sub: string; email: string; name?: string }) {
     await nextPersonIs(page, who);
-    await page.goto('/sign-in');
     await throughSovereign(page);
     await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible();
   }
@@ -228,7 +246,6 @@ test.describe('an instance that signs in through Sovereign only', () => {
     page,
   }) => {
     await nextPersonIs(page, FIRST);
-    await page.goto('/sign-in');
     await throughSovereign(page);
     await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible();
 
@@ -236,54 +253,42 @@ test.describe('an instance that signs in through Sovereign only', () => {
     await page.getByRole('button', { name: 'Delete my account…' }).click();
     await expect(page.getByLabel('Your password')).toHaveCount(0);
     await page.getByRole('button', { name: 'Delete my account for good' }).click();
-    await expect(page.getByRole('heading', { name: /Tusk|Tasks/ }).first()).toBeVisible();
-    await page.goto('/desk');
-    await expect(page).toHaveURL(/\/sign-in/);
+    // The front page for a visitor: the session's cookie went with the account, so nothing takes this browser for signed in, and nothing sends it
+    // back to core by itself (where, still signed in, it would get a new account at once).
+    await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'User menu' })).toHaveCount(0);
+    expect(
+      (await page.context().cookies()).some((c) => c.name.endsWith('session_token') && c.value),
+    ).toBe(false);
 
     // The instance has no one in it now, so the next person to come is its first, and is let in (the same person: the tests that follow, and the other
     // browser's run of these, expect the instance to have their account).
     await nextPersonIs(page, FIRST);
-    await page.goto('/sign-in');
     await throughSovereign(page);
     await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible();
     await signOut(page);
   });
 });
 
-/** Links Sovereign from Settings, Security: the password first, then to Sovereign and back (auth.md §8.2). */
-async function linkWithPassword(page: Page) {
-  await page.getByRole('button', { name: 'Link Sovereign' }).click();
-  await page.getByLabel('Your password').fill('correct horse battery');
-  await page.getByRole('button', { name: 'Continue to Sovereign' }).click();
-}
-
-/** A local account made on the instance that offers both ways, signed in. */
-async function signUpLocal(page: Page, name: string): Promise<{ email: string; name: string }> {
-  const email = `local-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;
-  await page.goto('/sign-up');
-  await page.getByLabel('Name').fill(name);
-  await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Password', { exact: true }).fill('correct horse battery');
-  await page.getByLabel('Confirm password').fill('correct horse battery');
-  const limited = page.getByText(/Too many (tries|attempts)/);
-  for (let attempt = 0; attempt < 3; attempt++) {
-    await page.getByRole('button', { name: 'Create account' }).click();
-    await expect(limited.or(page.getByRole('button', { name: 'User menu' }))).toBeVisible();
-    if (!(await limited.isVisible())) break;
-    await page.waitForTimeout(10_500);
-  }
-  await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible();
-  return { email, name };
-}
-
-test.describe('an instance that offers both ways', () => {
+test.describe('an instance set up with a core and Tusk’s own accounts too', () => {
   test.use({ baseURL: BOTH, viewport: { width: 1280, height: 800 } });
   test.describe.configure({ mode: 'serial', timeout: 90_000 });
 
-  test('shows a password and Sovereign, and each signs in', async ({ page }) => {
-    await page.goto('/sign-in');
-    await expect(page.getByLabel('Password')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Sign in with Sovereign' })).toBeVisible();
+  test('is in suite mode: nothing of Tusk’s own accounts is there, and core signs people in', async ({
+    page,
+  }) => {
+    expect(await sentTo(page, '/sign-in')).toBe('/api/auth/sign-in/sovereign?returnTo=%2F');
+    expect(await sentTo(page, '/sign-up')).toBe(
+      '/api/auth/sign-in/sovereign?prompt=create&returnTo=%2F',
+    );
+    for (const path of ['/forgot-password', '/reset-password']) {
+      expect((await page.goto(path))?.status(), path).toBe(404);
+    }
+    const password = await page.request.post('/api/auth/sign-in/email', {
+      data: { email: 'anyone@example.com', password: 'correct horse battery' },
+      headers: { origin: BOTH },
+    });
+    expect(password.status()).toBe(404);
 
     await nextPersonIs(page, {
       sub: 'e2e-both-1',
@@ -293,112 +298,5 @@ test.describe('an instance that offers both ways', () => {
     await throughSovereign(page);
     await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible();
     await signOut(page);
-
-    // And an account with a password, made here, still signs in with it.
-    await page.goto('/sign-up');
-    const email = `local-${Date.now()}@example.com`;
-    await page.getByLabel('Name').fill('Local Ada');
-    await page.getByLabel('Email').fill(email);
-    await page.getByLabel('Password', { exact: true }).fill('correct horse battery');
-    await page.getByLabel('Confirm password').fill('correct horse battery');
-    await page.getByRole('button', { name: 'Create account' }).click();
-    await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible();
-    await signOut(page);
-  });
-
-  test('a Sovereign login with a local account’s address is refused, with what to do instead', async ({
-    page,
-  }) => {
-    const email = `taken-${Date.now()}@example.com`;
-    await page.goto('/sign-up');
-    await page.getByLabel('Name').fill('Local Grace');
-    await page.getByLabel('Email').fill(email);
-    await page.getByLabel('Password', { exact: true }).fill('correct horse battery');
-    await page.getByLabel('Confirm password').fill('correct horse battery');
-    await page.getByRole('button', { name: 'Create account' }).click();
-    await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible();
-    await signOut(page);
-
-    await nextPersonIs(page, { sub: `e2e-both-${Date.now()}`, email, name: 'Someone Else' });
-    await page.goto('/sign-in');
-    await throughSovereign(page);
-    await expect(page).toHaveURL(/\/sign-in/);
-    await expect(page.getByText(/already an account here/)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'User menu' })).toHaveCount(0);
-  });
-
-  test('a local account links Sovereign from Settings, then signs in with it as the same account', async ({
-    page,
-  }) => {
-    const { email, name } = await signUpLocal(page, 'Local Margaret');
-    await nextPersonIs(page, {
-      sub: `e2e-link-${Date.now()}`,
-      email,
-      name: 'Someone Else At Sovereign',
-    });
-    await page.goto('/account?section=security');
-    await expect(page.getByRole('button', { name: 'Change password' })).toBeVisible();
-    await linkWithPassword(page);
-
-    await expect(page).toHaveURL(/\/account\?section=security&link=done/);
-    await expect(page.getByText('Sovereign is linked.')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Unlink Sovereign' })).toBeEnabled();
-
-    await page.goto('/desk');
-    await signOut(page);
-    await page.goto('/sign-in');
-    await throughSovereign(page);
-    // The account is the local one: its name, not the name Sovereign has for the person.
-    await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible();
-    await page.getByRole('button', { name: 'User menu' }).click();
-    await expect(page.getByText(name, { exact: true })).toBeVisible();
-    await page.keyboard.press('Escape');
-    await signOut(page);
-  });
-
-  test('a Sovereign account whose address is another account’s here is refused with the reason, and nothing is linked', async ({
-    page,
-  }) => {
-    const other = await signUpLocal(page, 'Local Hedy');
-    await signOut(page);
-    await signUpLocal(page, 'Local Mary');
-    await nextPersonIs(page, {
-      sub: `e2e-other-${Date.now()}`,
-      email: other.email,
-      name: 'Not The Same',
-    });
-    await page.goto('/account?section=security');
-    await linkWithPassword(page);
-
-    await expect(page).toHaveURL(/\/account\?section=security/);
-    await expect(page.getByText(/belongs to another account here/)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Link Sovereign' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Unlink Sovereign' })).toHaveCount(0);
-    await signOut(page);
-  });
-
-  test('can be unlinked, after which the same Sovereign login is turned back with what to do', async ({
-    page,
-  }) => {
-    const { email } = await signUpLocal(page, 'Local Dorothy');
-    const who = { sub: `e2e-undo-${Date.now()}`, email, name: 'Same Person' };
-    await nextPersonIs(page, who);
-    await page.goto('/account?section=security');
-    await linkWithPassword(page);
-    await expect(page.getByText('Sovereign is linked.')).toBeVisible();
-
-    // Unlinking asks for the password again (auth.md §4, rule 3).
-    await page.getByRole('button', { name: 'Unlink Sovereign' }).click();
-    await page.getByLabel('Your password').fill('correct horse battery');
-    await page.getByRole('button', { name: 'Unlink', exact: true }).click();
-    await expect(page.getByText('Sovereign is unlinked.')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Link Sovereign' })).toBeVisible();
-
-    await page.goto('/desk');
-    await signOut(page);
-    await nextPersonIs(page, who);
-    await page.goto('/sign-in');
-    await throughSovereign(page);
-    await expect(page.getByText(/already an account here/)).toBeVisible();
   });
 });

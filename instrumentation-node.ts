@@ -19,6 +19,13 @@ export async function start(): Promise<void> {
     for (const problem of result.problems) console.error(`  - ${problem}`);
     process.exit(1);
   }
+  const ignored = result.config.auth?.localIgnored;
+  if (ignored) {
+    // Once, at start-up: an instance with both ways in runs in suite mode (RFC 0001 §1). Names only, never a value.
+    console.warn(
+      `Tusk signs people in through Sovereign only: a core is set, so Tusk's own accounts are off. Remove ${ignored.join(', ')}.`,
+    );
+  }
 
   // The operator key (DESIGN.md §9.5): content is sealed with it from the first request, so it is set before anything can read or write.
   if (result.config.operatorEncryption) {

@@ -41,7 +41,7 @@ password="$(openssl rand -hex 16)"
 
 cat >.env <<ENV
 TUSK_URL=http://localhost:$port
-TUSK_AUTH_LOCAL=1
+TUSK_AUTH_LOCAL=true
 TUSK_AUTH_SECRET=$secret
 TUSK_ENCRYPTION_KEY=$key
 POSTGRES_PASSWORD=$password
@@ -111,7 +111,7 @@ check_run() {
   docker volume rm tusk-check-run >/dev/null 2>&1 || true
   docker run -d --name tusk-check-run -p "127.0.0.1:$port:3002" -v tusk-check-run:/data \
     -e TUSK_DB_DIALECT=sqlite -e TUSK_SQLITE_URL=file:/data/tusk.db \
-    -e TUSK_URL="https://tusk.example.com" -e TUSK_AUTH_LOCAL=1 -e TUSK_AUTH_SECRET="$secret" -e TUSK_ENCRYPTION_KEY="$key" \
+    -e TUSK_URL="https://tusk.example.com" -e TUSK_AUTH_LOCAL=true -e TUSK_AUTH_SECRET="$secret" -e TUSK_ENCRYPTION_KEY="$key" \
     "$image" >/dev/null
   for attempt in $(seq 1 60); do
     if [ "$(database)" = sqlite ]; then break; fi
@@ -171,12 +171,12 @@ check_sovereign() {
     sleep 1
   done
 
-  # Offers Sovereign and no password; sign-up and reset are not there.
-  local page
-  page="$(curl -sS --max-time 10 "$base/sign-in")"
-  echo "$page" | grep -q 'Sign in with Sovereign' || fail "sovereign: the sign-in page does not offer Sovereign"
-  if echo "$page" | grep -qi 'type="password"'; then fail "sovereign: the sign-in page asks for a password"; fi
-  [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$base/sign-up")" = 404 ] || fail "sovereign: /sign-up is not a 404"
+  # Suite mode (RFC 0001 §1): /sign-in and /sign-up send the browser to core, and the pages of Tusk's own accounts are not there.
+  local sent
+  sent="$(curl -s -o /dev/null -w '%{redirect_url}' --max-time 10 "$base/sign-in")"
+  case "$sent" in */api/auth/sign-in/sovereign\?returnTo=*) ;; *) fail "sovereign: /sign-in does not send the browser to core" ;; esac
+  sent="$(curl -s -o /dev/null -w '%{redirect_url}' --max-time 10 "$base/sign-up")"
+  case "$sent" in */api/auth/sign-in/sovereign\?prompt=create\&returnTo=*) ;; *) fail "sovereign: /sign-up does not send the browser to core's sign-up" ;; esac
   [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$base/forgot-password")" = 404 ] || fail "sovereign: /forgot-password is not a 404"
 
   # Its icon, to a visitor with no session; and the addresses of its notices, which are there (a 400 for a request with no token, and not a 404).

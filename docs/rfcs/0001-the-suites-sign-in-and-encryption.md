@@ -298,9 +298,9 @@ As `docs/encrypting-an-app.md` sets out, and `docs/encryption.md` will say in Tu
 
 ## Rollout
 
-Once accepted, in this order, each its own task in `ROADMAP.md` and an epic of its own:
+In this order, as the tasks of epic 20 ([`docs/epics/suite.md`](../epics/suite.md)):
 
-1. The two modes and the packages (§1).
+1. The two modes and the packages (§1). Done in 20.1.
 2. The vault and the app key, the kit, and `LockedState` (§3.1).
 3. The Desk on the app key, and moving plain and age-sealed Desks (§3.2, §7.1, §7.2).
 4. Workspace and board keys, operations and activity in ciphertext, notices without content (§3.3, §3.4, §4).

@@ -27,19 +27,9 @@ export async function AccountPanel({ query }: { query: AccountQuery }) {
         security: (
           <SecuritySection
             passwordMinLength={minLength}
+            suite={settings?.sovereign !== undefined}
             hasPassword={signIns.hasPassword}
-            sovereign={
-              settings?.sovereign ? { linkedAccountId: signIns.sovereignAccountId } : undefined
-            }
             email={user.email}
-            result={{
-              linked: query.link === 'done' || query.linked === '1',
-              unlinked: query.unlinked === '1',
-              error:
-                query.link === 'taken' || query.link === 'address'
-                  ? `link_${query.link}`
-                  : (query.error ?? null),
-            }}
           />
         ),
         preferences: <PreferencesSection />,

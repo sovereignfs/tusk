@@ -112,9 +112,9 @@ export function createAuth({
       // One policy for every way an account can come to be (DESIGN.md §6); a sign-in through core always gets an account.
       registration: signUpPolicy(database, settings.signUp),
       localAccounts: settings.local,
-      // Linking to core is the package's route, after the password (auth.md §8.2); unlinking is Tusk's own, after the password too
-      // (`/api/account/unlink-sovereign`). better-auth's own link and unlink, which asked for neither, are off.
-      disabledPaths: ['/link-social', '/unlink-account'],
+      // Two modes, never mixed (RFC 0001 §1): nothing links an account of Tusk's own to core, neither the package's route (auth.md §8.2) nor
+      // better-auth's own link and unlink.
+      disabledPaths: ['/link-social', '/unlink-account', '/sv/link-sovereign'],
       ...(background ? { background } : {}),
       hooks: {
         beforeRequest: async (ctx) => {
