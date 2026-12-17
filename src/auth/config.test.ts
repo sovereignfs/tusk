@@ -19,6 +19,8 @@ function authOf(result: LoadResult) {
 }
 
 const CORE = {
+  // Suite mode seals the refresh token core gives each person, so it needs the instance key.
+  TUSK_ENCRYPTION_KEY: 'a'.repeat(64),
   TUSK_CORE_URL: 'https://sovereign.example.com',
   TUSK_CORE_CLIENT_ID: 'tusk-client',
   TUSK_CORE_CLIENT_SECRET: 'tusk-client-secret',

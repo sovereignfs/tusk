@@ -42,6 +42,8 @@ const CORE = {
   TUSK_CORE_URL: `http://localhost:${PORTS.coreAuth}`,
   TUSK_CORE_CLIENT_ID: 'tusk-e2e-client',
   TUSK_CORE_CLIENT_SECRET: 'tusk-e2e-secret',
+  // Suite mode seals each person's refresh token from core: a key for these throwaway instances only.
+  TUSK_ENCRYPTION_KEY: 'c0e2c0e2c0e2c0e2c0e2c0e2c0e2c0e2c0e2c0e2c0e2c0e2c0e2c0e2c0e2c0e2',
 };
 const SECRET = 'e2e-only-secret-not-for-anything-real-0123456789';
 // Playwright loads this file again in every worker: the first load makes the directory and the others, which inherit the variable, use it.

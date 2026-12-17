@@ -5,7 +5,7 @@ import { smtpMailer } from '../mail/smtp';
 import { site } from '../site';
 import { type Auth, createAuth } from './auth';
 import { SOVEREIGN_SCOPES, type AuthSettings } from './config';
-import { discardingTokenStore, sdkSessionStore } from './sdk-stores';
+import { sdkSessionStore, sdkTokenStore } from './sdk-stores';
 import { countUsers } from './users';
 
 /**
@@ -65,7 +65,11 @@ export function sovereignClient(): Sovereign | undefined {
     redirectPath: '/api/auth/callback/sovereign',
     postLogoutPath: '/sign-in',
     sessionStore: sdkSessionStore(() => getAuthStore()),
-    tokenStore: discardingTokenStore,
+    // Each person's refresh token, sealed: Tusk calls core for them to hand them keys (task 20.4 slice (c)).
+    tokenStore: sdkTokenStore(
+      () => getAuthStore(),
+      () => getConfig().encryption,
+    ),
   });
   return holder[SOVEREIGN];
 }

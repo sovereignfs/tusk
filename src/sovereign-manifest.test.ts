@@ -60,7 +60,10 @@ describe('sovereign.manifest.json', () => {
   });
 
   it('asks core for what the sign-in asks for, and is sent back where the sign-in is sent', () => {
-    expect(manifest.signIn.scopes).toEqual(SOVEREIGN_SCOPES);
+    // `keys` is not declared: core gives it to an app with a key return address (core-app §5.6), which `encryption` is, and the sign-in asks for it.
+    expect(manifest.signIn.scopes).toEqual(SOVEREIGN_SCOPES.filter((scope) => scope !== 'keys'));
+    expect(SOVEREIGN_SCOPES).toContain('keys');
+    expect(manifest.encryption).toBeDefined();
     expect(manifest.signIn.redirect).toEqual([`/api/auth/callback/${SOVEREIGN_PROVIDER_ID}`]);
   });
 

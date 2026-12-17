@@ -369,6 +369,8 @@ describe('an operation', () => {
       { ...base, op: 'key.grant', accountId: ID(), epoch: 2, record },
       { ...base, op: 'key.link', accountId: ID(), token: 'T'.repeat(43), epoch: 1, record },
       { ...base, op: 'key.unlink', accountId: ID() },
+      // An account id as better-auth makes one, which is not a UUID.
+      { ...base, op: 'key.grant', accountId: 'cVK0qVnkv88bn86PmLM114tlZTMLhQTb', epoch: 1, record },
     ]) {
       const parsed = parseOp(JSON.parse(JSON.stringify(request)));
       expect(parsed, request.op).toEqual({ ok: true, value: request });
@@ -381,7 +383,8 @@ describe('an operation', () => {
       { ...base, op: 'key.keep', epoch: 1, record, accountId: ID() },
       { ...base, op: 'key.grant', epoch: 1, record },
       { ...base, op: 'key.link', accountId: ID(), token: 'short', epoch: 1, record },
-      { ...base, op: 'key.unlink', accountId: 'not an id' },
+      { ...base, op: 'key.unlink', accountId: '' },
+      { ...base, op: 'key.unlink', accountId: 'x'.repeat(129) },
     ])
       expect(parseOp(bad).ok, JSON.stringify(bad)).toBe(false);
   });

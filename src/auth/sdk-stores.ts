@@ -1,9 +1,12 @@
+import { createHash } from 'node:crypto';
 import type { SessionStore, StoredRecord, TokenStore } from '@sovereignfs/sdk';
 import type { Database, Migration } from '@sovereignfs/auth/database';
+import { CryptoError, open, seal } from '../crypto/envelope';
+import type { KeyRing } from '../crypto/keys';
 
 /**
- * What the SDK keeps for signing in through core (sdk §9.1, §5.1), in the auth store: the sign-ins still pending (and no refresh
- * token, below). `@sovereignfs/auth/core` signs in on the SDK's steps; the session itself is the package's.
+ * What the SDK keeps for signing in through core (sdk §9.1, §5.1), in the auth store: the sign-ins still pending, and each person's refresh
+ * token, sealed with the instance key (below). `@sovereignfs/auth/core` signs in on the SDK's steps; the session itself is the package's.
  */
 export const SDK_STORE_MIGRATIONS_TABLE = 'tusk_sdk_store_migrations';
 
@@ -18,6 +21,11 @@ export function sdkStoreMigrations(family: Database['family']): Migration[] {
         'CREATE INDEX sv_sessions_sid ON sv_sessions (sid)',
         'CREATE INDEX sv_sessions_expires ON sv_sessions (expires_at)',
       ].join('\n--> statement-breakpoint\n'),
+    },
+    {
+      // The refresh tokens core gives at sign-in (task 20.4 slice (c)): Tusk calls core for a person to hand them keys.
+      name: '0001_sdk_tokens',
+      sql: `CREATE TABLE sv_tokens (sub text PRIMARY KEY, sealed text NOT NULL, fingerprint text NOT NULL, lease_until ${time} NOT NULL DEFAULT 0)`,
     },
   ];
 }
@@ -73,14 +81,84 @@ export function sdkSessionStore(database: () => Promise<Database>): SessionStore
   };
 }
 
+/** How long one process may hold a person's refresh token while it refreshes it, and how often another looks again. */
+const LEASE_MS = 30_000;
+const WAIT_MS = 100;
+
+const fingerprint = (token: string): string => createHash('sha256').update(token).digest('hex');
+
 /**
- * **Tusk keeps no refresh token of core's.** It calls core for nobody (no directory, no notification is sent through core), so a token kept
- * would be a credential at rest for nothing. The SDK hands one over at every sign-in through core: this store takes it and lets it go, and
- * has nothing to give back. A feature that calls core for a person brings a sealed store with it.
+ * **A person's refresh token from core, sealed** (sdk §5.1, task 20.4 slice (c)): kept so that Tusk can call core for them, which handing on a workspace's
+ * keys needs (core's `keys.me` and `keys.person` are called as the person). Sealed to its row and purpose under `TUSK_ENCRYPTION_KEY`, never in a log or
+ * the browser. Core rotates it on every use and takes one used twice for theft, so `write` is a conditional update and `lock` takes a lease on the row, so
+ * that two processes never refresh at once. A token sealed under a key the ring no longer has is no token: the person signs in through core again.
  */
-export const discardingTokenStore: TokenStore = {
-  read: () => Promise.resolve(undefined),
-  write: () => Promise.resolve(true),
-  lock: (_sub, work) => work(),
-  delete: () => Promise.resolve(),
-};
+export function sdkTokenStore(
+  database: () => Promise<Database>,
+  ring: () => KeyRing | undefined,
+): TokenStore {
+  const binding = (sub: string) => ({ id: sub, purpose: 'sv_tokens' });
+  return {
+    async read(sub) {
+      const keys = ring();
+      if (!keys) return undefined;
+      const { rows } = await (
+        await database()
+      ).run('SELECT sealed FROM sv_tokens WHERE sub = ?', [sub]);
+      if (!rows[0]) return undefined;
+      try {
+        return open(String(rows[0].sealed), binding(sub), keys);
+      } catch (error) {
+        if (error instanceof CryptoError) return undefined;
+        throw error;
+      }
+    },
+    async write(sub, next, previous) {
+      const keys = ring();
+      // No key, no token kept: the settings refuse to start in suite mode without one, so this is a test's or a local instance's.
+      if (!keys) return true;
+      const db = await database();
+      const sealed = seal(next, binding(sub), keys.current);
+      if (previous === undefined) {
+        const done = await db.run(
+          'INSERT INTO sv_tokens (sub, sealed, fingerprint) VALUES (?, ?, ?) ON CONFLICT (sub) DO NOTHING',
+          [sub, sealed, fingerprint(next)],
+        );
+        return done.rowsAffected === 1;
+      }
+      const done = await db.run(
+        'UPDATE sv_tokens SET sealed = ?, fingerprint = ? WHERE sub = ? AND fingerprint = ?',
+        [sealed, fingerprint(next), sub, fingerprint(previous)],
+      );
+      return done.rowsAffected === 1;
+    },
+    async lock(sub, work) {
+      const db = await database();
+      const take = async () =>
+        (
+          await db.run('UPDATE sv_tokens SET lease_until = ? WHERE sub = ? AND lease_until < ?', [
+            Date.now() + LEASE_MS,
+            sub,
+            Date.now(),
+          ])
+        ).rowsAffected === 1;
+      const exists = async () =>
+        (await db.run('SELECT 1 AS found FROM sv_tokens WHERE sub = ?', [sub])).rows.length > 0;
+      // A token nobody holds yet needs no lease: its first write is conditional. Otherwise wait for the lease, at most as long as one lasts.
+      const until = Date.now() + LEASE_MS;
+      let held = await take();
+      while (!held && (await exists()) && Date.now() <= until) {
+        await new Promise((resolve) => setTimeout(resolve, WAIT_MS));
+        held = await take();
+      }
+      try {
+        return await work();
+      } finally {
+        if (held) await db.run('UPDATE sv_tokens SET lease_until = 0 WHERE sub = ?', [sub]);
+      }
+    },
+    async delete(sub) {
+      await (await database()).run('DELETE FROM sv_tokens WHERE sub = ?', [sub]);
+    },
+  };
+}

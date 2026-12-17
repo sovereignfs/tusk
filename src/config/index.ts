@@ -176,6 +176,12 @@ export function loadConfig(env: Env, readFile?: ReadFile): LoadResult {
     problems,
   );
 
+  // Signing in through core keeps each person's refresh token from core, sealed with this key, for the calls made for them (keys handed on, RFC 0001 §3.4).
+  if (auth?.sovereign && !encryption)
+    problems.push(
+      'Signing in through Sovereign (TUSK_SOVEREIGN_*) needs TUSK_ENCRYPTION_KEY, which seals the token core gives each person. It is 32 random bytes, in base64, URL-safe base64 or hex (openssl rand -base64 32).',
+    );
+
   // The operator's own encryption (§9.5, task 14.7): the server seals content with the instance key, so the key is required, and there is no default.
   const rawOperator = read('TUSK_DB_ENCRYPTION');
   if (rawOperator !== undefined && rawOperator !== 'on' && rawOperator !== 'off') {

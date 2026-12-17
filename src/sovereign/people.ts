@@ -99,6 +99,11 @@ export async function deletePerson(deps: PeopleDeps, accountId: string): Promise
       [accountId],
     );
   await authDatabase.run('DELETE FROM sessions WHERE user_id = ?', [accountId]);
+  // Core's refresh token for the person, kept under their `sub` (sdk §5.1), before the identity that names it.
+  await authDatabase.run(
+    "DELETE FROM sv_tokens WHERE sub IN (SELECT account_id FROM accounts WHERE user_id = ? AND provider_id = 'sovereign')",
+    [accountId],
+  );
   // Sign-ins (a password, a Sovereign identity), second factors and passkeys, and a password still to move, before the account.
   for (const table of ['accounts', 'two_factors', 'passkeys', 'sv_legacy_passwords'])
     await authDatabase.run(`DELETE FROM ${table} WHERE user_id = ?`, [accountId]);

@@ -642,7 +642,8 @@ export function parseOp(value: unknown): Parsed<OpRequest> {
       const base = { opId: opId.value, scope: value.scope, scopeId: scopeId.value } as const;
       let accountId = '';
       if (kind !== 'key.keep') {
-        const parsed = uuid(value.accountId);
+        // An account is better-auth's user id, which is not a UUID: taken as the other operations take one.
+        const parsed = text(1, 128)(value.accountId);
         if (!parsed.ok) return no('accountId: not an id');
         accountId = parsed.value;
       }

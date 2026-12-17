@@ -162,18 +162,22 @@ describe(`Sovereign sign-in, open sign-up (${leg})`, () => {
     expect((await users(t)).find((u) => u.email === who.email)?.name).toBe(who.email.split('@')[0]);
   });
 
-  it('keeps none of the tokens Sovereign handed over, anywhere', async () => {
-    await login(t, fake, visitor(t), person());
+  it('keeps the refresh token Sovereign handed over sealed, and no other token anywhere', async () => {
+    const who = person();
+    await login(t, fake, visitor(t), who);
     const stored = await accounts(t);
     expect(stored.length).toBeGreaterThan(0);
-    // Core's tokens are the SDK's, and Tusk's token store keeps none (`src/auth/sdk-stores.ts`): better-auth's row holds none either.
+    // Core's access and ID tokens are the SDK's for one request: better-auth's row holds none.
     for (const row of stored) expect([row.access_token, row.id_token]).toEqual([null, null]);
-    const tables = await t.store.run(
-      t.store.family === 'postgres'
-        ? "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = 'sv_tokens'"
-        : "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sv_tokens'",
-    );
-    expect(tables.rows).toEqual([]);
+    // The refresh token is kept, for the calls Tusk makes to core for this person (`src/auth/sdk-stores.ts`), and only sealed.
+    const { rows } = await t.store.run('SELECT sealed, fingerprint FROM sv_tokens WHERE sub = ?', [
+      who.sub,
+    ]);
+    expect(rows).toHaveLength(1);
+    const sealed = String(rows[0]?.sealed);
+    expect(sealed).not.toContain('rt_');
+    expect(sealed.length).toBeGreaterThan(40);
+    expect(String(rows[0]?.fingerprint)).toMatch(/^[0-9a-f]{64}$/);
   });
 
   // `@sovereignfs/sdk` before 2.11.1 did not check this signature (openid-client checks it only when asked); this test was an expected

@@ -14,11 +14,13 @@ import { useAppKey } from '../appkey/keys';
 import {
   type KeyScope,
   type Keyring,
+  latestEpoch,
   newKeyring,
   unwrapKeyring,
   wrapKeyring,
 } from '../cipher/keyring';
 import { type RingOf, hasSealed, maskTree, openTree } from '../cipher/open-tree';
+import { handOn } from './hand-on';
 import { useKey } from '../screens/KeyContext';
 import type { NewKey } from '../workspaces/keys';
 
@@ -42,6 +44,24 @@ interface ContentKeys {
   version: number;
   /** A fresh key for a container about to be made: its keyring is held from now on, and its record is what the create carries. */
   newKey(scope: KeyScope, scopeId: string): Promise<NewKey | undefined>;
+  /** Keeps a keyring handed to this person as their own record (`key.keep`), and holds it from now on. Says whether the server took it. */
+  keep(scope: KeyScope, scopeId: string, ring: Keyring): Promise<boolean>;
+}
+
+/** How often a page hands keys on, and takes what was handed to it, while it is open (suite mode; task 20.4 slice (c)). */
+const HAND_ON_MS = 60_000;
+
+async function sendOp(op: Record<string, unknown>): Promise<boolean> {
+  try {
+    const reply = await fetch('/api/ops', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ opId: crypto.randomUUID(), ...op }),
+    });
+    return reply.ok && ((await reply.json()) as { status?: string }).status === 'applied';
+  } catch {
+    return false;
+  }
 }
 
 const Context = createContext<ContentKeys | null>(null);
@@ -54,7 +74,7 @@ export function ContentKeysProvider({
   accountId: string;
   children: ReactNode;
 }) {
-  const { current } = useAppKey();
+  const { current, core } = useAppKey();
   const { available } = useKey();
   const appKey = current.state === 'open' ? current.key : undefined;
   const rings = useRef(new Map<string, Keyring>());
@@ -116,6 +136,49 @@ export function ContentKeysProvider({
     [accountId, appKey],
   );
 
+  const keep = useCallback(
+    async (scope: KeyScope, scopeId: string, ring: Keyring): Promise<boolean> => {
+      if (!appKey) return false;
+      const epoch = latestEpoch(ring);
+      const record = await wrapKeyring(ring, appKey, { accountId, scope, scopeId });
+      if (!(await sendOp({ op: 'key.keep', scope, scopeId, epoch, record }))) return false;
+      rings.current.set(at(scope, scopeId), ring);
+      setVersion((n) => n + 1);
+      return true;
+    },
+    [accountId, appKey],
+  );
+
+  // Suite mode: keys handed on, and taken, in the background, once the records are read (`hand-on.ts`). One pass at a time.
+  useEffect(() => {
+    if (!appKey || !core || !ready) return undefined;
+    let running = false;
+    const pass = () => {
+      if (running || document.visibilityState !== 'visible') return;
+      running = true;
+      void handOn({
+        accountId,
+        keys: core,
+        appKey,
+        fetch: (input, init) => fetch(input, init),
+        ringOf: (scope, scopeId) => rings.current.get(at(scope, scopeId)),
+        keep,
+        send: sendOp,
+      })
+        .catch(() => undefined)
+        .finally(() => {
+          running = false;
+        });
+    };
+    pass();
+    const timer = window.setInterval(pass, HAND_ON_MS);
+    document.addEventListener('visibilitychange', pass);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', pass);
+    };
+  }, [accountId, appKey, core, keep, ready]);
+
   const value = useMemo(
     () => ({
       ready,
@@ -123,8 +186,9 @@ export function ContentKeysProvider({
       ringOf,
       version,
       newKey,
+      keep,
     }),
-    [appKey, available, newKey, ready, ringOf, version],
+    [appKey, available, keep, newKey, ready, ringOf, version],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

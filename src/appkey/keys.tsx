@@ -37,6 +37,8 @@ export interface AppKey {
   readonly kind: PageKeySource['kind'] | undefined;
   /** Tusk's vault, standalone: what a password change wraps the keys for the new password with (`prepareChange`, `finishChange`). */
   readonly vault: Vault | undefined;
+  /** The SDK's keys for core, suite mode: what hands a workspace's keys on to someone else through core (`src/boards/hand-on.ts`). */
+  readonly core: ReturnType<typeof coreKeys> | undefined;
   /** Opens the key again: core's release (it leaves the page), or the password for the vault. Says whether it opened. */
   unlock(password?: string): Promise<boolean>;
   /** Forgets what this browser keeps of the key: at sign-out, and when the account is deleted. */
@@ -49,6 +51,7 @@ const NONE: AppKey = {
   current: { state: 'none' },
   kind: undefined,
   vault: undefined,
+  core: undefined,
   unlock: async () => false,
   forget: async () => undefined,
   retry: () => undefined,
@@ -136,6 +139,7 @@ export function AppKeyProvider({
       current,
       kind: ways?.kind,
       vault: ways?.kind === 'vault' ? ways.vault : undefined,
+      core: ways?.kind === 'core' ? ways.core : undefined,
       unlock: async (password) => {
         if (!ways) return false;
         const here = window.location.pathname + window.location.search;

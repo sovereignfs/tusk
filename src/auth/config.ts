@@ -49,7 +49,9 @@ export interface SovereignSettings {
 export const SOVEREIGN_PROVIDER_ID = 'sovereign';
 
 /** What Tusk asks core for. The manifest (`sovereign.manifest.json`) says the same, which a test holds it to. */
-export const SOVEREIGN_SCOPES = ['openid', 'profile', 'email'];
+// `keys` (core-app §3.6.2): the person's keys and others' public keys, to hand a workspace's keys on (RFC 0001 §3.4); core gives it to an app with a key
+// return address. `offline_access`: a refresh token, sealed in the auth store (`sdkTokenStore`), so the server can ask core for those keys for the person.
+export const SOVEREIGN_SCOPES = ['openid', 'profile', 'email', 'keys', 'offline_access'];
 
 export const MIN_SECRET_LENGTH = 32;
 const DEFAULT_PASSWORD_MIN_LENGTH = 10;

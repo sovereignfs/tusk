@@ -176,6 +176,20 @@ it, to someone else who can, under its current epoch), `key.unlink` (by whoever 
 gives the keys waiting for you, who is waiting for a key you hold, and the links you made; `GET /api/keys/links/<token>` a link, to the one it was made for.
 Waiting keys go with their container and with the person on either end, and expired links with the hourly trim.
 
+**Slice (c), part 2, done as:** in suite mode **every open Tusk hands keys on in the background** (`src/boards/hand-on.ts`, run by `ContentKeysProvider` on
+load, every minute and when the page comes back): it keeps what was handed to the person, opened with the SDK's `openShared` against the sharer's keys,
+as their own record (`key.keep`), and hands each person waiting for a key it holds a fresh hand-over key with the SDK's `share`, the keyring wrapped under
+it (`src/cipher/hand-on.ts`, `key.grant`). The SDK shares one 32-byte key, so a keyring of several epochs travels under the hand-over key, which a link
+will carry the same way (part 3). People's keys come from core through two routes asked as the person (`src/workspaces/core-keys.ts`):
+`GET /api/keys/core/me` and `GET /api/keys/core/people/<accountId>`, the second only for someone the caller is handing a key to or has one waiting from.
+Calling core as the person needs their refresh token: **Tusk now keeps it**, sealed under `TUSK_ENCRYPTION_KEY` in the auth store (`sv_tokens`, the
+`sdkTokenStore` Shopper has), deleted with the account, and suite mode refuses to start without the key. Sign-in asks for `keys` (which core gives an app
+with a key return address, so the manifest does not declare it) and `offline_access`. Someone who has not opened Tusk has no keys at core and waits; a
+person whose keys changed is neither handed anything nor opened from until trust in the change is asked of the person, which is not built. Tested with real
+keys: each person's made as Tusk's vault makes them (the same signed identity core keeps), served by the SDK's fake core, with `handOn` over Tusk's own
+routes and operations. **A fix to part 1:** the key operations took only a UUID as an account id, and better-auth's ids are not UUIDs; they take one as the
+other operations do.
+
 #### 📋 20.5 — Publishing, export, import and backup
 
 **Goal:** the features that read content on the server do it in the browser.

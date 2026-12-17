@@ -223,6 +223,7 @@ describe('loadConfig', () => {
       expect(
         load({
           ...SIGNED_IN,
+          TUSK_ENCRYPTION_KEY: 'a'.repeat(64),
           TUSK_CORE_URL: 'https://core.example.com',
           TUSK_CORE_CLIENT_ID: 'a',
           TUSK_CORE_CLIENT_SECRET: 'b',
@@ -235,6 +236,7 @@ describe('loadConfig', () => {
       const result = load(
         {
           ...SIGNED_IN,
+          TUSK_ENCRYPTION_KEY: 'a'.repeat(64),
           TUSK_CORE_URL: 'https://core.example.com',
           TUSK_CORE_CLIENT_ID: 'a',
           TUSK_CORE_CLIENT_SECRET_FILE: '/run/secret',

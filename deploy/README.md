@@ -94,7 +94,9 @@ There are three keys, and they are different things.
 - **`TUSK_AUTH_SECRET`** signs sessions and tokens. Changing it signs everyone out. Make it once (`openssl rand -base64 48`) and keep it with your secrets.
 - **`TUSK_ENCRYPTION_KEY`** seals the credentials people give Tusk (a repository's token) in the database. Without it a token cannot be kept, and the setting that
   connects one by token says so. A lost key means people connect their repositories again. **To change it**, put the new one in `TUSK_ENCRYPTION_KEY` and the old
-  in `TUSK_ENCRYPTION_KEY_PREVIOUS`, start the server once (it moves what is stored to the new key), and then remove the old one.
+  in `TUSK_ENCRYPTION_KEY_PREVIOUS`, start the server once (it moves what is stored to the new key), and then remove the old one. **Signing in through
+  Sovereign needs it:** it seals the refresh token Sovereign gives each person, which Tusk uses to ask Sovereign for people's keys when it hands a
+  workspace's keys on; Tusk stops at start-up without it. An instance's `sv apply` makes one already (the manifest's `generate`).
 - **A person's own key** is theirs: it seals their Desk in their browser, and you cannot recover it for them ([`docs/encryption.md`](../docs/encryption.md)).
 
 **Operator-key mode (`TUSK_DB_ENCRYPTION=on`)** makes the server seal the content of every Desk and every workspace with `TUSK_ENCRYPTION_KEY` before it is

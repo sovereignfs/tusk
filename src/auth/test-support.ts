@@ -7,7 +7,11 @@ import type { Mailer } from '../mail/mailer';
 import { createAuth } from './auth';
 import { SOVEREIGN_SCOPES, type AuthSettings } from './config';
 import { migrateAuthStore } from './migrate';
-import { discardingTokenStore, sdkSessionStore } from './sdk-stores';
+import { ringOf } from '../crypto/keys';
+import { sdkSessionStore, sdkTokenStore } from './sdk-stores';
+
+/** The key the tests seal core's refresh tokens with. */
+const TOKEN_RING = ringOf(Buffer.alloc(32, 7));
 import { openAuthStore } from './store';
 
 /**
@@ -63,7 +67,11 @@ export async function makeAuth(overrides: AuthOverrides = {}, mailer?: Mailer): 
         redirectPath: '/api/auth/callback/sovereign',
         postLogoutPath: '/sign-in',
         sessionStore: sdkSessionStore(() => Promise.resolve(store)),
-        tokenStore: discardingTokenStore,
+        // Sealed with a key of the test's own, as the server seals them with the instance key.
+        tokenStore: sdkTokenStore(
+          () => Promise.resolve(store),
+          () => TOKEN_RING,
+        ),
       })
     : undefined;
   const auth = createAuth({

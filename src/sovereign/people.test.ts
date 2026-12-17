@@ -83,6 +83,7 @@ const DECIDED_AUTH: Record<string, string> = {
     'keyed by address or by a hash of it, not by person, and swept when its window is over: not an account’s',
   sv_core_notices: 'core’s notices by their jti, kept until they expire: no person’s',
   sv_sessions: 'sign-ins through core still pending, which run out: no account’s yet',
+  sv_tokens: 'a person’s refresh token from core, by their sub: deleted',
   sv_key_apps: 'a person’s keys for Tusk in its vault (RFC 0001 §3.1): deleted',
   sv_key_settings: 'the vault’s settings, its id the salt of the sign-in value: no person’s',
   sv_key_accounts: 'a person’s keys in Tusk’s vault: deleted',
@@ -235,6 +236,18 @@ describe(`deleting a person (${leg})`, () => {
           `INSERT INTO ${authTable(table === 'passkey' ? 'passkeys' : 'two_factors')} (${columns}) VALUES (${values}) RETURNING id`,
         ),
       );
+
+    // Each signed in through core once: a Sovereign identity, and the refresh token kept for it (sealed; any text will do here).
+    for (const who of [ada, grace]) {
+      await dbAll(
+        t.auth.database,
+        sql`INSERT INTO ${sql.raw(authTable('accounts'))} (id, account_id, provider_id, user_id, created_at, updated_at) VALUES (${id()}, ${`sub-${who}`}, 'sovereign', ${who}, ${authTime(NOW)}, ${authTime(NOW)}) RETURNING id`,
+      );
+      await dbAll(
+        t.auth.database,
+        sql`INSERT INTO ${sql.raw(authTable('sv_tokens'))} (sub, sealed, fingerprint) VALUES (${`sub-${who}`}, 'sealed', 'f') RETURNING sub`,
+      );
+    }
 
     // Keys in Tusk's vault (RFC 0001 §3.1), for both: the account, a way in and the keys for Tusk. Records the vault would take, not real keys.
     const vault = vaultOf(t.auth.store);
@@ -430,6 +443,7 @@ describe(`deleting a person (${leg})`, () => {
       ['verifications', `identifier = '${t.ada.email}'`],
       ['two_factors', `user_id = '${ada}'`],
       ['passkeys', `user_id = '${ada}'`],
+      ['sv_tokens', `sub = 'sub-${ada}'`],
     ] as const)
       expect(await authCount(table, where), table).toBe(0);
     // Her keys are gone from the vault, every way in with them; Grace's are where they were.
@@ -480,6 +494,7 @@ describe(`deleting a person (${leg})`, () => {
     expect(await count('content_link', `created_by = '${grace}'`)).toBe(1);
     expect(await authCount('users', `id = '${grace}'`)).toBe(1);
     expect(await authCount('sessions', `user_id = '${grace}'`)).toBeGreaterThan(0);
+    expect(await authCount('sv_tokens', `sub = 'sub-${grace}'`)).toBe(1);
   });
 
   it('hands a workspace to the member who has been in it longest, and tells only them', async () => {

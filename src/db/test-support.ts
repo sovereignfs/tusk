@@ -185,6 +185,7 @@ export const AUTH_TABLES: readonly string[] = [
   'sv_key_wraps',
   'sv_legacy_passwords',
   'sv_sessions',
+  'sv_tokens',
   'tusk_sdk_store_migrations',
   'two_factors',
   'users',
