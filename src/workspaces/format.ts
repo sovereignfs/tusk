@@ -1,3 +1,5 @@
+import type { NewKey } from './keys';
+
 /**
  * What a device may ask of a workspace, and what it is told (DESIGN.md §7.3): **operations**, sent to `POST /api/ops` one at a time. Each is a closed
  * kind with arguments of its own, validated by `validate.ts` in the browser before it is sent and on the server before it is applied. Nothing here
@@ -65,7 +67,13 @@ export const OPS = [
 export type OpName = (typeof OPS)[number];
 
 export type Op =
-  | { readonly op: 'workspace.create'; readonly id: string; readonly name: string }
+  /** `key`: the creator's record of the workspace's first key (RFC 0001 §3.3), for a workspace sealed in the browser; absent for one that is not. */
+  | {
+      readonly op: 'workspace.create';
+      readonly id: string;
+      readonly name: string;
+      readonly key?: NewKey;
+    }
   | { readonly op: 'workspace.rename'; readonly id: string; readonly name: string }
   /** `name` is the workspace's name as it is, typed by the person: deleting a shared space is not done by accident (DESIGN.md §13.1). */
   | { readonly op: 'workspace.delete'; readonly id: string; readonly name: string }
@@ -87,6 +95,8 @@ export type Op =
       readonly workspaceId: string;
       readonly name: string;
       readonly color: string;
+      /** The creator's record of the board's first key, as for a workspace. */
+      readonly key?: NewKey;
     }
   /** `position` is chosen by the device between the neighbours it sees (DESIGN.md §10.4): a new list goes at the end. */
   | {

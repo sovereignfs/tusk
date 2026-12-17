@@ -1,0 +1,212 @@
+import { sql } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { accountRoute } from '../access/route';
+import { type TwoAccounts, twoAccounts } from '../access/two-accounts';
+import type { Database } from '../db/client';
+import { dbAll, dbGet } from '../db/exec';
+import { testTarget } from '../db/test-support';
+import { openStoreBesideAuth } from '../sync/test-support';
+import { applyOp } from './apply';
+import { boardsVisibleTo } from './can';
+import { getKeyRecords, recordsOf } from './key-records';
+import { KEY_RECORD, parseNewKey } from './keys';
+import { tablesOf } from './tables';
+import { ROLES, type Role, type World, reachable, seedWorld } from './testing/roles';
+import { parseOp } from './validate';
+
+/**
+ * The records of workspace and board keys (RFC 0001 §3.3, task 20.4, slice (a)), on every form of the database: a create keeps its creator's record and the
+ * container's first epoch, and a person is given their own records of what they can still reach, and no one else's. The records are opaque to the server, so
+ * any text of the right form stands for one here.
+ */
+const { leg } = testTarget();
+let t: TwoAccounts;
+let database: Database;
+let close: () => Promise<void>;
+beforeAll(async () => {
+  t = await twoAccounts();
+  ({ database, close } = await openStoreBesideAuth());
+});
+afterAll(async () => {
+  await close();
+  await t.close();
+});
+
+const NOW = 1_800_000_000_000;
+const record = (who: string) => `rec_${who.replace(/-/g, '')}_${'A'.repeat(40)}`;
+const op = (value: Record<string, unknown>) => {
+  const parsed = parseOp({ opId: crypto.randomUUID(), ...value });
+  if (!parsed.ok) throw new Error(parsed.reason);
+  return parsed.value;
+};
+
+describe(`a key's form (${leg})`, () => {
+  it('takes a first key with its record, and refuses another epoch, another field, or what is not a record', () => {
+    expect(parseNewKey(undefined)).toEqual({ ok: true, value: undefined });
+    expect(parseNewKey({ epoch: 1, record: record('a') })).toMatchObject({ ok: true });
+    for (const bad of [
+      null,
+      'key',
+      [],
+      { epoch: 2, record: record('a') },
+      { epoch: 1 },
+      { epoch: 1, record: 'short' },
+      { epoch: 1, record: `${'A'.repeat(50)}!` },
+      { epoch: 1, record: record('a'), extra: true },
+    ])
+      expect(parseNewKey(bad).ok, JSON.stringify(bad)).toBe(false);
+    expect(KEY_RECORD.test(record('a'))).toBe(true);
+    // Only the two creates take a key.
+    expect(
+      parseOp({
+        opId: crypto.randomUUID(),
+        op: 'workspace.rename',
+        id: crypto.randomUUID(),
+        name: 'x',
+        key: { epoch: 1, record: record('a') },
+      }).ok,
+    ).toBe(false);
+  });
+});
+
+describe(`a create keeps its creator's record (${leg})`, () => {
+  it('makes a sealed workspace and board at epoch 1 with the creator their only holder, and a plain one with no epoch and no record', async () => {
+    const ada = crypto.randomUUID();
+    const sealed = crypto.randomUUID();
+    const plain = crypto.randomUUID();
+    const board = crypto.randomUUID();
+    const options = { now: NOW };
+    expect(
+      await applyOp(
+        database,
+        ada,
+        op({
+          op: 'workspace.create',
+          id: sealed,
+          name: 'Sealed',
+          key: { epoch: 1, record: record('w') },
+        }),
+        options,
+      ),
+    ).toMatchObject({ status: 'applied' });
+    expect(
+      await applyOp(
+        database,
+        ada,
+        op({ op: 'workspace.create', id: plain, name: 'Plain' }),
+        options,
+      ),
+    ).toMatchObject({
+      status: 'applied',
+    });
+    expect(
+      await applyOp(
+        database,
+        ada,
+        op({
+          op: 'board.create',
+          id: board,
+          workspaceId: sealed,
+          name: 'Board',
+          color: '#16a34a',
+          key: { epoch: 1, record: record('b') },
+        }),
+        options,
+      ),
+    ).toMatchObject({ status: 'applied' });
+
+    const { workspace, board: boardTable, contentKey } = tablesOf(database);
+    const epochOf = async (table: typeof workspace | typeof boardTable, id: string) =>
+      (
+        await dbGet<{ key_epoch: number | string | null }>(
+          database,
+          sql`SELECT key_epoch FROM ${table} WHERE id = ${id}`,
+        )
+      )?.key_epoch;
+    expect(Number(await epochOf(workspace, sealed))).toBe(1);
+    expect(await epochOf(workspace, plain)).toBeNull();
+    expect(Number(await epochOf(boardTable, board))).toBe(1);
+    const kept = await dbAll<{ scope: string; scope_id: string; account_id: string }>(
+      database,
+      sql`SELECT scope, scope_id, account_id FROM ${contentKey} WHERE scope_id IN (${sealed}, ${plain}, ${board}) ORDER BY scope`,
+    );
+    expect(kept).toEqual([
+      { scope: 'board', scope_id: board, account_id: ada },
+      { scope: 'workspace', scope_id: sealed, account_id: ada },
+    ]);
+    expect(await recordsOf(database, ada)).toEqual(
+      expect.arrayContaining([
+        { scope: 'workspace', scopeId: sealed, epoch: 1, record: record('w') },
+        { scope: 'board', scopeId: board, epoch: 1, record: record('b') },
+      ]),
+    );
+
+    // A create that is refused (an id another account has) keeps no record either.
+    const bob = crypto.randomUUID();
+    expect(
+      await applyOp(
+        database,
+        bob,
+        op({
+          op: 'workspace.create',
+          id: sealed,
+          name: 'Taken',
+          key: { epoch: 1, record: record('x') },
+        }),
+        options,
+      ),
+    ).toMatchObject({ status: 'refused' });
+    expect(await recordsOf(database, bob)).toEqual([]);
+  });
+});
+
+describe(`a person is given their own records of what they can reach (${leg})`, () => {
+  let world: World;
+  beforeAll(async () => {
+    world = await seedWorld(database);
+    const { contentKey } = tablesOf(database);
+    const scopes = [
+      ['workspace', world.workspace],
+      ...Object.values(world.boards).map((id) => ['board', id] as const),
+    ] as const;
+    // Every role holds a record of every container, as if each had been given every key: what each is given back is then the permission alone.
+    for (const role of ROLES)
+      for (const [scope, id] of scopes)
+        await dbAll(
+          database,
+          sql`INSERT INTO ${contentKey} (scope, scope_id, account_id, epoch, record, created_at, updated_at)
+              VALUES (${scope}, ${id}, ${world.accounts[role]}, 1, ${record(`${role}${scope}`)}, ${NOW}, ${NOW}) RETURNING account_id`,
+        );
+  });
+
+  it.each(ROLES)(
+    '%s: the workspace if they are in it, the boards they can see, and only their own',
+    async (role: Role) => {
+      const account = world.accounts[role];
+      const got = await recordsOf(database, account);
+      const boards = await reachable(database, boardsVisibleTo, account);
+      const inWorkspace = role !== 'outsider';
+      expect(got.filter((each) => each.scope === 'workspace').map((each) => each.scopeId)).toEqual(
+        inWorkspace ? [world.workspace] : [],
+      );
+      expect(
+        got
+          .filter((each) => each.scope === 'board')
+          .map((each) => each.scopeId)
+          .sort(),
+      ).toEqual(boards.sort());
+      for (const each of got) expect(each.record).toBe(record(`${role}${each.scope}`));
+    },
+  );
+});
+
+describe(`who may call the route (${leg})`, () => {
+  it('refuses no session (401) and gives a signed-in person their own records, which is none yet', async () => {
+    const get = accountRoute(({ accountId }) => getKeyRecords(accountId, database), t.deps);
+    expect((await get(t.request(null, '/api/keys/content'))).status).toBe(401);
+    const ok = await get(t.request(t.ada, '/api/keys/content'));
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('cache-control')).toBe('no-store');
+    expect(await ok.json()).toEqual({ records: [] });
+  });
+});

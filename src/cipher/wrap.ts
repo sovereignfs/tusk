@@ -33,12 +33,18 @@ export async function wrapBytes(
 export async function unwrapBytes(
   version: number,
   wrapped: string,
-  length: number,
+  /** The bytes' length, or `'any'` for a value whose length says what it holds (a keyring, `keyring.ts`), which the caller then checks. */
+  length: number | 'any',
   under: CryptoKey,
   aad: Uint8Array<ArrayBuffer>,
 ): Promise<Uint8Array<ArrayBuffer>> {
   const bytes = fromBase64Url(wrapped);
-  if (!bytes || bytes.length !== 1 + NONCE_BYTES + length + TAG_BYTES || bytes[0] !== version)
+  const overhead = 1 + NONCE_BYTES + TAG_BYTES;
+  if (
+    !bytes ||
+    (length === 'any' ? bytes.length <= overhead : bytes.length !== overhead + length) ||
+    bytes[0] !== version
+  )
     throw new CipherError('malformed');
   let opened: ArrayBuffer;
   try {

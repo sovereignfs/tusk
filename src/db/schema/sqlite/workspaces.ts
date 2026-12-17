@@ -11,6 +11,8 @@ import { counter, epochMs, hhmm, id, isoDate, position, ref } from './columns';
 export const workspace = sqliteTable('workspace', {
   id: id('id'),
   name: text('name').notNull(),
+  /** The epoch of the key its content is sealed under (RFC 0001 §3.3), or null while it is plain or under the operator key (until task 20.6 moves it). */
+  keyEpoch: counter('key_epoch'),
   createdBy: ref('created_by').notNull(),
   createdAt: epochMs('created_at').notNull(),
   updatedAt: epochMs('updated_at').notNull(),
@@ -49,6 +51,8 @@ export const board = sqliteTable(
     archivedAt: epochMs('archived_at'),
     /** Moved on by every operation on the board, so that an open board can tell it has changed (§14.7). */
     version: counter('version').notNull().default(1),
+    /** The epoch of the key its content is sealed under (RFC 0001 §3.3), or null while it is plain or under the operator key (until task 20.6 moves it). */
+    keyEpoch: counter('key_epoch'),
     createdBy: ref('created_by').notNull(),
     createdAt: epochMs('created_at').notNull(),
     updatedAt: epochMs('updated_at').notNull(),
@@ -202,6 +206,29 @@ export const activity = sqliteTable(
   (table) => [
     index('activity_board_idx').on(table.boardId, table.createdAt),
     index('activity_card_idx').on(table.cardId, table.createdAt),
+  ],
+);
+
+/**
+ * A holder's copy of a workspace's or a board's key (RFC 0001 §3.3): **their keyring**, every epoch of the key they were given, wrapped in their browser under
+ * their own app key, which the server never has. One per holder and scope; `epoch` is the latest the keyring holds, so that the server can tell who has not
+ * been given the current one.
+ */
+export const contentKey = sqliteTable(
+  'content_key',
+  {
+    /** `workspace` or `board`. */
+    scope: text('scope').notNull(),
+    scopeId: ref('scope_id').notNull(),
+    accountId: ref('account_id').notNull(),
+    epoch: counter('epoch').notNull(),
+    record: text('record').notNull(),
+    createdAt: epochMs('created_at').notNull(),
+    updatedAt: epochMs('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.scope, table.scopeId, table.accountId] }),
+    index('content_key_account_idx').on(table.accountId),
   ],
 );
 

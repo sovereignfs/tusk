@@ -56,6 +56,8 @@ export const STRUCTURAL_TEXT_COLUMNS: Readonly<Record<string, readonly string[]>
   comment: ['id', 'card_id', 'board_id', 'author_id'],
   activity: ['id', 'board_id', 'card_id', 'actor_id', 'kind'],
   publication: ['board_id', 'token', 'created_by'],
+  // A holder's keyring, wrapped in their browser under their app key: sealed already, and nothing the server can open (RFC 0001 §3.3).
+  content_key: ['scope', 'scope_id', 'account_id', 'record'],
   notice: ['id', 'account_id', 'kind', 'actor_id', 'workspace_id', 'board_id', 'card_id'],
 };
 

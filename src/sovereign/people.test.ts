@@ -48,6 +48,7 @@ const GOES = [
   'board_member',
   'card_assignee',
   'notice',
+  'content_key',
 ];
 /** Tables of shared work: their rows stay when the person goes (they name who made them by an id that no longer answers to a name), unless the whole workspace goes. */
 const STAYS = [
@@ -253,7 +254,9 @@ describe(`deleting a person (${leg})`, () => {
     // Shared work. W1: Ada alone owns it, Grace is in it. W2: Ada alone is in it. W3: Grace's, with Ada a member.
     const [w1, w2, w3] = [id(), id(), id()];
     const [b1, b2, b3] = [id(), id(), id()];
-    await run(ada, { op: 'workspace.create', id: w1, name: 'Ada and Grace' });
+    // W1 and its board, W2, and W3 and its board are sealed, so each holder has a record of their keys (RFC 0001 §3.3).
+    const key = (who: string) => ({ epoch: 1 as const, record: `rec_${who}_${'A'.repeat(40)}` });
+    await run(ada, { op: 'workspace.create', id: w1, name: 'Ada and Grace', key: key('w1') });
     await run(ada, { op: 'member.add', workspaceId: w1, email: t.grace.email });
     await run(ada, {
       op: 'board.create',
@@ -261,8 +264,9 @@ describe(`deleting a person (${leg})`, () => {
       workspaceId: w1,
       name: 'Shared board',
       color: '#2563eb',
+      key: key('b1'),
     });
-    await run(ada, { op: 'workspace.create', id: w2, name: 'Only Ada' });
+    await run(ada, { op: 'workspace.create', id: w2, name: 'Only Ada', key: key('w2') });
     await run(ada, {
       op: 'board.create',
       id: b2,
@@ -270,7 +274,7 @@ describe(`deleting a person (${leg})`, () => {
       name: 'Private board',
       color: '#16a34a',
     });
-    await run(grace, { op: 'workspace.create', id: w3, name: 'Grace owns' });
+    await run(grace, { op: 'workspace.create', id: w3, name: 'Grace owns', key: key('w3') });
     await run(grace, { op: 'member.add', workspaceId: w3, email: t.ada.email });
     await run(grace, {
       op: 'board.create',
@@ -278,6 +282,7 @@ describe(`deleting a person (${leg})`, () => {
       workspaceId: w3,
       name: 'Grace board',
       color: '#dc2626',
+      key: key('b3'),
     });
     await run(ada, { op: 'board.join', id: b3 });
     const lists = async (board: string) =>
@@ -326,6 +331,7 @@ describe(`deleting a person (${leg})`, () => {
       graceCredential: await count('credential', `account_id = '${grace}'`),
       graceBuckets: await count('rate_bucket', `"key" = 'ops:${grace}'`),
     };
+    expect(await count('content_key', `account_id = '${ada}'`)).toBe(3);
     expect(await count('notice', `account_id = '${ada}' OR actor_id = '${ada}'`)).toBeGreaterThan(
       0,
     );
@@ -364,6 +370,9 @@ describe(`deleting a person (${leg})`, () => {
       ['board_member', `account_id = '${ada}'`],
       ['card_assignee', `account_id = '${ada}'`],
       ['notice', `account_id = '${ada}' OR actor_id = '${ada}'`],
+      ['content_key', `account_id = '${ada}'`],
+      // W2 was Ada's alone, and went with her: so did every record of its keys.
+      ['content_key', `scope_id = '${w2}'`],
     ] as const)
       expect(await count(table, where), table).toBe(0);
     for (const [table, where] of [
@@ -418,6 +427,7 @@ describe(`deleting a person (${leg})`, () => {
     expect(await count('backup_connection', `account_id = '${grace}'`)).toBe(1);
     expect(await count('push_subscription', `account_id = '${grace}'`)).toBe(1);
     expect(await count('reminder_slot', `account_id = '${grace}'`)).toBe(1);
+    expect(await count('content_key', `account_id = '${grace}'`)).toBe(2);
     expect(await authCount('users', `id = '${grace}'`)).toBe(1);
     expect(await authCount('sessions', `user_id = '${grace}'`)).toBeGreaterThan(0);
   });

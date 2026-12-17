@@ -120,7 +120,7 @@ made; 20.6 does that with the operator key's removal. A person who lost their ag
 move off age is not tested in a browser, since making an old Desk needs the database; the unit test does it on all three forms. The `key_offered_at`
 column is read by nothing and stays, as a released column does.
 
-#### 📋 20.4 — Workspace and board keys
+#### ⏳ 20.4 — Workspace and board keys
 
 **Goal:** a workspace's content is sealed with keys only its people hold.
 
@@ -129,6 +129,19 @@ column is read by nothing and stays, as a released column does.
 **Technical:** `content_key` and epochs, sealed to members through the SDK's sharing; operations and activity carry ciphertext; notices name no content.
 
 **Accepts when:** the role matrix passes with sealed content; removing someone makes a new epoch; no notice quotes a title.
+
+**Decided with the owner (2026-12-17):** keys reach a person **by mode**, as RFC 0001 §3.4 says: in suite mode through core (`share`, `openShared`), and
+standalone by a one-time link. Built in four slices, a commit each: (a) the keys and their records; (b) operations, the board's screen and activity in
+ciphertext, and notices without content; (c) giving keys to people added; (d) a new epoch when someone stops reading. Workspaces that exist stay as they are
+until 20.6 moves them.
+
+**Slice (a), done as:** `content_key` (a holder's keyring, wrapped in their browser under their app key, one per holder and container, with the latest
+epoch it holds) and `key_epoch` on `workspace` and `board` (null for one not sealed), migration `0020_add_content_keys`. `workspace.create` and
+`board.create` take the creator's record (`key`, epoch 1; `src/workspaces/keys.ts`, shared), kept in the operation's transaction; `GET /api/keys/content`
+gives a person their own records of what they can still reach (`key-records.ts`, the permission in the statement, held role by role). In the browser,
+`src/cipher/keyring.ts` (a keyring, its epochs, a holder's record bound to them and the container) and `content.ts` (a field sealed with the SDK's
+`encryptBytes`, bound to container, table, row and column, `b1.<epoch>.…`). A person's records go with them (`People.deletePerson`), a container's with it.
+Nothing sends a key yet: slice (b) does, with the content.
 
 #### 📋 20.5 — Publishing, export, import and backup
 

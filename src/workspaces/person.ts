@@ -146,6 +146,11 @@ export async function leaveAllWorkspaces(
       done.left += 1;
     });
   }
+  // Their records of workspace and board keys (RFC 0001 §3.3): what opened shared work for them, of no use to anyone else and gone with them.
+  await dbAll(
+    database,
+    sql`DELETE FROM ${t.contentKey} WHERE account_id = ${accountId} RETURNING 1 AS one`,
+  );
   // What they were told, and what was told about them: nothing of a person is left in another's Inbox once they are gone.
   await dbAll(
     database,

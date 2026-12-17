@@ -29,6 +29,7 @@ import {
   WORKSPACE_LIMITS,
 } from './format';
 import { open, openText, seal, sealText } from './content';
+import type { KeyScope } from './keys';
 import { tablesOf } from './tables';
 
 /**
@@ -115,11 +116,13 @@ async function run(
       // An id that another account already uses is a conflict, and writes nothing: the answer is the one for a workspace that is not theirs.
       const made = await dbAll<{ id: string }>(
         tx,
-        sql`INSERT INTO ${t.workspace} (id, name, created_by, created_at, updated_at)
-            VALUES (${request.id}, ${sealText('workspace', request.id, 'name', request.name)}, ${accountId}, ${now}, ${now})
+        sql`INSERT INTO ${t.workspace} (id, name, key_epoch, created_by, created_at, updated_at)
+            VALUES (${request.id}, ${sealText('workspace', request.id, 'name', request.name)}, ${request.key ? 1 : null}, ${accountId}, ${now}, ${now})
             ON CONFLICT (id) DO NOTHING RETURNING id`,
       );
       if (made.length === 0) throw new Refused('not_found');
+      if (request.key)
+        await keepRecord(tx, 'workspace', request.id, accountId, request.key.record, now);
       await dbAll(
         tx,
         sql`INSERT INTO ${t.workspaceMember} (workspace_id, account_id, role, added_by, created_at)
@@ -226,11 +229,13 @@ async function run(
       // An id that another account already uses is a conflict, and is answered as a board that is not theirs.
       const made = await dbAll<{ id: string }>(
         tx,
-        sql`INSERT INTO ${t.board} (id, workspace_id, name, color, description, visibility, archived_at, version, created_by, created_at, updated_at)
-            VALUES (${request.id}, ${request.workspaceId}, ${sealText('board', request.id, 'name', request.name)}, ${request.color}, NULL, 'public', NULL, 1, ${accountId}, ${now}, ${now})
+        sql`INSERT INTO ${t.board} (id, workspace_id, name, color, description, visibility, archived_at, version, key_epoch, created_by, created_at, updated_at)
+            VALUES (${request.id}, ${request.workspaceId}, ${sealText('board', request.id, 'name', request.name)}, ${request.color}, NULL, 'public', NULL, 1, ${request.key ? 1 : null}, ${accountId}, ${now}, ${now})
             ON CONFLICT (id) DO NOTHING RETURNING id`,
       );
       if (made.length === 0) throw new Refused('not_found');
+      if (request.key)
+        await keepRecord(tx, 'board', request.id, accountId, request.key.record, now);
       await dbAll(
         tx,
         sql`INSERT INTO ${t.boardMember} (board_id, account_id, workspace_id, role, created_at)
@@ -1132,6 +1137,26 @@ async function run(
 }
 
 /**
+ * Keeps a holder's record of a container's key (RFC 0001 §3.3): their keyring, wrapped in their browser under their app key. Only ever the caller's own,
+ * written in the operation that makes the container, so that a container that is sealed is never without a record of its key.
+ */
+async function keepRecord(
+  tx: Database,
+  scope: KeyScope,
+  scopeId: string,
+  accountId: string,
+  record: string,
+  now: number,
+) {
+  const t = tablesOf(tx);
+  await dbAll(
+    tx,
+    sql`INSERT INTO ${t.contentKey} (scope, scope_id, account_id, epoch, record, created_at, updated_at)
+        VALUES (${scope}, ${scopeId}, ${accountId}, 1, ${record}, ${now}, ${now}) RETURNING account_id`,
+  );
+}
+
+/**
  * The first statement of every operation on a board's lists (DESIGN.md §14.7): it moves the board's `version` on, so that anyone who has it open can
  * tell it has changed, and the workspace's `updated_at` with it. It carries the permission, and **takes the board's row**, so that two people changing
  * one board wait for each other and the limits are counted fairly. Returns the version now.
@@ -1336,6 +1361,14 @@ export async function deleteWorkspace(tx: Database, workspaceId: string): Promis
   const t = tablesOf(tx);
   // Set-based: a workspace can hold 500 boards, and a statement for each would be thousands.
   const inBoards = sql`board_id IN (SELECT id FROM ${t.board} WHERE workspace_id = ${workspaceId})`;
+  // Every holder's record of its keys and its boards' keys (RFC 0001 §3.3), while the boards are still there to name them.
+  await dbAll(
+    tx,
+    sql`DELETE FROM ${t.contentKey}
+        WHERE (scope = 'workspace' AND scope_id = ${workspaceId})
+           OR (scope = 'board' AND scope_id IN (SELECT id FROM ${t.board} WHERE workspace_id = ${workspaceId}))
+        RETURNING 1 AS one`,
+  );
   for (const table of BOARD_TABLES)
     await dbAll(tx, sql`DELETE FROM ${tablesOf(tx)[table]} WHERE ${inBoards} RETURNING 1 AS one`);
   await dbAll(
@@ -1376,5 +1409,9 @@ async function deleteBoard(tx: Database, boardId: string): Promise<void> {
   for (const table of BOARD_TABLES)
     await dbAll(tx, sql`DELETE FROM ${t[table]} WHERE board_id = ${boardId} RETURNING 1 AS one`);
   await dbAll(tx, sql`DELETE FROM ${t.notice} WHERE board_id = ${boardId} RETURNING 1 AS one`);
+  await dbAll(
+    tx,
+    sql`DELETE FROM ${t.contentKey} WHERE scope = 'board' AND scope_id = ${boardId} RETURNING 1 AS one`,
+  );
   await dbAll(tx, sql`DELETE FROM ${t.board} WHERE id = ${boardId} RETURNING 1 AS one`);
 }

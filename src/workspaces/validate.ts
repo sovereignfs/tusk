@@ -11,6 +11,7 @@ import {
 import { HEX_COLOR } from '../lists/colors';
 import { isPosition } from '../position';
 import { OPS, type OpName, type OpRequest, WORKSPACE_LIMITS } from './format';
+import { parseNewKey } from './keys';
 
 /**
  * The rules for an operation (DESIGN.md §7.3), **in one module, run in both places**: in the browser before it is sent, so a person is told at once, and
@@ -24,14 +25,14 @@ const NAME = text(1, WORKSPACE_LIMITS.nameChars);
 
 /** The arguments each kind takes, beside `opId` and `op`. */
 const ARGUMENTS: Record<OpName, readonly string[]> = {
-  'workspace.create': ['id', 'name'],
+  'workspace.create': ['id', 'name', 'key'],
   'workspace.rename': ['id', 'name'],
   'workspace.delete': ['id', 'name'],
   'member.add': ['workspaceId', 'email'],
   'member.setRole': ['workspaceId', 'accountId', 'role'],
   'member.remove': ['workspaceId', 'accountId'],
   'member.leave': ['workspaceId'],
-  'board.create': ['id', 'workspaceId', 'name', 'color'],
+  'board.create': ['id', 'workspaceId', 'name', 'color', 'key'],
   'list.create': ['id', 'boardId', 'name', 'position'],
   'list.rename': ['id', 'name'],
   'list.move': ['id', 'position'],
@@ -128,6 +129,21 @@ export function parseOp(value: unknown): Parsed<OpRequest> {
       const trimmed = typeof value.name === 'string' ? value.name.trim() : value.name;
       const parsed = NAME(trimmed);
       if (!parsed.ok) return no(`name: ${parsed.reason}`);
+      if (kind === 'workspace.create') {
+        const key = parseNewKey(value.key);
+        if (!key.ok) return no(key.reason);
+        return {
+          ok: true,
+          value: {
+            opId: opId.value,
+            op: kind,
+            id: id.value,
+            name: parsed.value,
+            ...(key.value ? { key: key.value } : {}),
+          },
+        };
+      }
+      if (value.key !== undefined) return no('an operation names something it does not take');
       return { ok: true, value: { opId: opId.value, op: kind, id: id.value, name: parsed.value } };
     }
     case 'member.add': {
@@ -189,6 +205,8 @@ export function parseOp(value: unknown): Parsed<OpRequest> {
       if (!name.ok) return no(`name: ${name.reason}`);
       if (typeof value.color !== 'string' || !HEX_COLOR.test(value.color))
         return no('color: not a colour');
+      const key = parseNewKey(value.key);
+      if (!key.ok) return no(key.reason);
       return {
         ok: true,
         value: {
@@ -198,6 +216,7 @@ export function parseOp(value: unknown): Parsed<OpRequest> {
           workspaceId: workspaceId.value,
           name: name.value,
           color: value.color,
+          ...(key.value ? { key: key.value } : {}),
         },
       };
     }
