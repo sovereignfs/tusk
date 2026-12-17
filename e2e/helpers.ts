@@ -16,6 +16,8 @@ export async function ensureAccount(page: Page, options: { skipKeyOffer?: boolea
   await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
   await page.getByLabel('Confirm password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Create account' }).click();
+  await expect(KIT(page).or(page.getByRole('button', { name: 'User menu' }))).toBeVisible();
+  await keepTheKit(page);
   await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible();
   // The Desk offers a key of its own once (DESIGN.md §9.1). The tests that share this account keep the Desk plain, as most people will, by pressing Skip.
   if (options.skipKeyOffer !== false) {
@@ -72,12 +74,28 @@ export async function trySignIn(page: Page, email: string, password: string) {
   const limited = page.getByText(/Too many (tries|attempts)/);
   const outcome = page
     .getByText(/do not match|is incorrect/)
-    .or(page.getByRole('button', { name: 'User menu' }));
+    .or(page.getByRole('button', { name: 'User menu' }))
+    .or(KIT(page));
   await expect(limited.or(outcome)).toBeVisible();
   if (await limited.isVisible()) {
     await page.waitForTimeout(10_500);
     await submit.click();
+    await expect(outcome).toBeVisible();
   }
+  await keepTheKit(page);
+}
+
+const KIT = (page: Page) => page.getByRole('heading', { name: 'Save your recovery kit' });
+
+/**
+ * The recovery kit (RFC 0001 §3.1), which the first sign-in of an account shows once its keys are made, before anything else: the test keeps it, as a
+ * person says they have, and goes on. Nothing when the page is not it, so a sign-in that is past it already is left alone.
+ */
+export async function keepTheKit(page: Page) {
+  if (!(await KIT(page).isVisible())) return;
+  await page.getByLabel("I've kept my recovery kit somewhere safe").check();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible();
 }
 
 export async function signOut(page: Page) {

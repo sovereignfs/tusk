@@ -2,6 +2,8 @@
 
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
+import { useAppKey } from '../../appkey/keys';
+import { forgetKey } from '../../cipher/vault';
 import { leaveDevice } from '../../sync/signout';
 import { useOptionalSync } from '../../sync/react';
 import { ConfirmDialog, UserMenu } from '@sovereignfs/ui';
@@ -22,6 +24,7 @@ export function AccountMenu({
   email: string;
 }) {
   const client = useOptionalSync();
+  const appKey = useAppKey();
   const router = useRouter();
   // The dialog is a promise the flow awaits: it resolves true to leave anyway and false to stay.
   const [unsent, setUnsent] = useState<number | null>(null);
@@ -54,6 +57,11 @@ export function AccountMenu({
         if (error && error.status !== 401) throw new Error('could not sign out');
       },
       announce: () => channel.postMessage({ type: 'left' }),
+      // The Desk's key and the app key both go: a shared computer holds no key of a person who has left (RFC 0001 §3.1).
+      forgetKey: async () => {
+        await forgetKey(accountId).catch(() => undefined);
+        await appKey.forget();
+      },
     });
     channel.close();
     setUnsent(null);

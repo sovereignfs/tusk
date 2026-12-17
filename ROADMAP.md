@@ -190,7 +190,7 @@ Ready for a phone, reviewed, documented, released, and on a real instance. **Don
 | #   | ID                          | Task                                             | Priority | Depends on | Status |
 | --- | --------------------------- | ------------------------------------------------ | -------- | ---------- | ------ |
 | 99  | [20.1](docs/epics/suite.md) | The two modes, and the packages                  | P1       | 2.5, 2.10  | ✅     |
-| 100 | [20.2](docs/epics/suite.md) | The vault and the app key                        | P1       | 20.1       | 📋     |
+| 100 | [20.2](docs/epics/suite.md) | The vault and the app key                        | P1       | 20.1       | ✅     |
 | 101 | [20.3](docs/epics/suite.md) | The Desk on the app key                          | P1       | 20.2       | 📋     |
 | 102 | [20.4](docs/epics/suite.md) | Workspace and board keys                         | P1       | 20.2       | 📋     |
 | 103 | [20.5](docs/epics/suite.md) | Publishing, export, import and backup            | P1       | 20.3, 20.4 | 📋     |

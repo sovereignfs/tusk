@@ -33,6 +33,10 @@ export const ROUTES: RouteRule[] = [
   // The app, for someone signed in: the layout around it (`app/(app)/layout.tsx`) finds who, and each page asks for itself as well.
   // Settings (DESIGN.md §19): a page of its own, and a dialog over another page by an intercepting route at the same address.
   { route: '/account', page: { kind: 'account' } },
+  // The app key (RFC 0001 §3.1): the recovery kit, shown once after the keys are made in standalone mode, and the address core's key release comes
+  // back to in suite mode (`encryption.return` in the manifest). Each finds the session itself, outside the signed-in layout.
+  { route: '/keys/kit', page: { kind: 'account' } },
+  { route: '/keys/return', page: { kind: 'account' } },
   { route: '/desk', page: { kind: 'account' } },
   { route: '/w/[id]', page: { kind: 'account' } },
   // Home, the workspaces: the front address `/` shows it to someone signed in (the proxy rewrites it), and `/home` itself is sent back to `/`.
@@ -94,6 +98,9 @@ export const ROUTES: RouteRule[] = [
   // The salt of the sign-in value and whether a password stored before the package can still move (auth.md §4, §8.1): no secret, the
   // same for everyone. Absent, with a 404, without accounts of Tusk's own.
   { route: '/api/sign-in-salt', methods: { GET: { kind: 'public' } } },
+  // The signed-in account's own wrapped keys in Tusk's vault (RFC 0001 §3.1), read and changed; the account is the session's, never the request's.
+  // Absent, with a 404, in suite mode, where the keys are core's.
+  { route: '/api/keys/vault', methods: { GET: { kind: 'account' }, POST: { kind: 'account' } } },
   { route: '/api/inbox', methods: { GET: { kind: 'account' } } },
   // What a person is told (DESIGN.md §16, task 8.7): the notices, how many are unread, and reading and dismissing them, all the session's own.
   { route: '/api/notifications', methods: { GET: { kind: 'account' } } },

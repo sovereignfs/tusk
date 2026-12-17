@@ -2,7 +2,7 @@
 
 ## Status
 
-⏳ In progress: 20.1 is done.
+⏳ In progress: 20.1 and 20.2 are done.
 
 ## Overview
 
@@ -53,15 +53,37 @@ no password route, no link route (`src/auth/sovereign.test.ts`); the browser tes
 **Left out:** the manifest's `encryption` field and `offline_access`, which promise a key return that does not exist until 20.2. Moving an instance
 between the modes is not supported (RFC 0001, settled 1); people export first and import after.
 
-#### 📋 20.2 — The vault and the app key
+#### ✅ 20.2 — The vault and the app key
 
 **Goal:** every account has one app key: released by core in suite mode, kept in Tusk's own vault standalone, with a recovery kit and `LockedState`.
 
 **Design:** RFC 0001 §3.1. **Depends on:** 20.1.
 
-**Technical:** the SDK's `appKeys` and `/keys/return`; `AppVault` on `localVault` standalone; the manifest's `encryption` and `offline_access`.
+**Technical:** the SDK's `appKeys` and `/keys/return`; `AppVault` on `localVault` standalone; the manifest's `encryption`.
 
 **Accepts when:** a person signs in on a new device and gets their key in both modes; a kit opens it; a locked device shows `LockedState`.
+
+**Done as:** **`src/appkey/`**, as Shopper's `src/keys/` (Tusk's `src/keys/` is the keyboard). Server: `server/vault.ts` (`AppVault` in the auth
+store, whose `sv_key_*` tables it already migrated, with `CLIENT_ID` `tusk`; its id is the sign-in value's salt, so one password opens both) and
+`server/source.ts` (`keySourceFor`: the vault standalone, core's release in suite mode, by the instance's mode); `app/api/keys/vault` (the SDK's
+`vaultRoute`, the account the session's, 404 in suite mode); the package's `keySecrets` plugin for the session's secret. Browser: `keys.tsx`
+(`AppKeyProvider`, `useAppKey`: open, locked, unreachable, none; a server that cannot be reached is not a locked key, through `key-fetch.ts`),
+`KeyPrompt.tsx` (`LockedState` with the password, or core's Unlock), `KitScreen.tsx` and `/keys/kit` (the kit once, standalone), `KeyReturn.tsx` and
+`/keys/return` (core's answer from the fragment). **Sign-in:** the secret the package derives with the sign-in value opens the vault after the server
+says yes (`afterSignIn`), at the second step too; the first time it makes the keys and shows the kit; after a reset the kit opens them once, in the
+sign-in card. Sign-up makes the keys at once and shows the kit. A password change wraps the keys for the new password before the old goes
+(`changePassword`'s key hooks, `prepareChange`, `finishChange`). Sign-out and deleting the account forget the key on the device, and
+`People.deletePerson` deletes the vault's records (`deleteAccount`). The manifest has `encryption.return` `/keys/return`. **Tests:** the vault over
+real requests, the SDK's `localVault` against better-auth's handler and `vaultRoute` (`src/appkey/vault.test.ts`: the same key on a second device,
+nothing for a wrong password or an ended session, a password change, a reset and the kit, one person's session reading only their own record); the
+key source per mode; the deletion test seeds vault records and was seen to fail without `deleteAccount`; a browser test (`e2e/appkey.spec.ts`) of a
+second sign-in and of a locked session unlocked with the password; the browser helpers keep the kit at a first sign-in.
+
+**Left out:** **nothing is encrypted with the key yet**: the Desk is still on its age key until 20.3, so a person with one may meet both prompts
+until then. `offline_access` is not asked for: Shopper's is for a refresh token for its launcher, and key release does not need it. **Core's release is
+not tested end to end**: Tusk's fake Sovereign has no key release, so suite mode's way is the SDK's, tested there, and the page's code is Shopper's.
+A passkey signs in without the keys (the PRF extension is not wired), and the page then asks for the password. The offline shell has no key source,
+since it has no server to ask: it shows no prompt, which is right while nothing needs the key.
 
 #### 📋 20.3 — The Desk on the app key
 

@@ -4,6 +4,7 @@ import { SignUpForm } from '@/src/auth/screens/SignUpForm';
 import { authSettings, signUpAvailable } from '@/src/auth/server';
 import { getSession } from '@/src/auth/session';
 import { SuitePage } from '@/src/auth/suite-page';
+import { getVault } from '@/src/appkey/server/vault';
 import { AuthLink } from '@sovereignfs/ui';
 
 export const dynamic = 'force-dynamic';
@@ -34,7 +35,10 @@ export default async function SignUpPage({
 
   return (
     <AuthShell title="Create your account">
-      <SignUpForm minLength={settings.passwordMinLength} />
+      <SignUpForm
+        minLength={settings.passwordMinLength}
+        vaultId={await (await getVault()).vaultId()}
+      />
     </AuthShell>
   );
 }

@@ -17,6 +17,7 @@ import { card, check, list, openStoreBesideAuth, mutation, series } from '../syn
 import { sealText } from '../workspaces/content';
 import type { Op } from '../workspaces/format';
 import { applyOp } from '../workspaces/apply';
+import { vaultOf } from '../appkey/server/vault';
 import { deletePerson } from './people';
 import { leaveAllWorkspaces, previewLeaving } from '../workspaces/person';
 import { tablesOf } from '../workspaces/tables';
@@ -79,10 +80,10 @@ const DECIDED_AUTH: Record<string, string> = {
     'keyed by address or by a hash of it, not by person, and swept when its window is over: not an account’s',
   sv_core_notices: 'core’s notices by their jti, kept until they expire: no person’s',
   sv_sessions: 'sign-ins through core still pending, which run out: no account’s yet',
-  sv_key_apps: 'the instance’s vault id, the salt of the sign-in value: no person’s',
-  sv_key_settings: 'the vault’s settings: no person’s',
-  sv_key_accounts: 'the SDK vault’s records of a person’s keys, which Tusk never writes: empty',
-  sv_key_wraps: 'the SDK vault’s wrapped keys of a person, which Tusk never writes: empty',
+  sv_key_apps: 'a person’s keys for Tusk in its vault (RFC 0001 §3.1): deleted',
+  sv_key_settings: 'the vault’s settings, its id the salt of the sign-in value: no person’s',
+  sv_key_accounts: 'a person’s keys in Tusk’s vault: deleted',
+  sv_key_wraps: 'the ways in to a person’s keys in Tusk’s vault: deleted',
   sv_auth_adoption: 'the record of the move: no person’s',
   sv_auth_migrations: 'a migration history: no person’s',
   sv_core_sign_in_migrations: 'a migration history: no person’s',
@@ -232,6 +233,23 @@ describe(`deleting a person (${leg})`, () => {
         ),
       );
 
+    // Keys in Tusk's vault (RFC 0001 §3.1), for both: the account, a way in and the keys for Tusk. Records the vault would take, not real keys.
+    const vault = vaultOf(t.auth.store);
+    const b64 = () => randomBytes(32).toString('base64url');
+    for (const who of [ada, grace]) {
+      await vault.setUp(
+        who,
+        { suite: 1, unlockSalt: b64(), signingPublic: b64(), signingPrivate: '{"w":"x"}' },
+        [{ way: 'password', id: 'password', record: '{"w":"x"}' }],
+      );
+      await vault.putApp(who, {
+        clientId: 'tusk',
+        appKey: '{"w":"x"}',
+        identity: '{"w":"x"}',
+        signature: randomBytes(64).toString('base64url'),
+      });
+    }
+
     // Shared work. W1: Ada alone owns it, Grace is in it. W2: Ada alone is in it. W3: Grace's, with Ada a member.
     const [w1, w2, w3] = [id(), id(), id()];
     const [b1, b2, b3] = [id(), id(), id()];
@@ -357,6 +375,11 @@ describe(`deleting a person (${leg})`, () => {
       ['passkeys', `user_id = '${ada}'`],
     ] as const)
       expect(await authCount(table, where), table).toBe(0);
+    // Her keys are gone from the vault, every way in with them; Grace's are where they were.
+    expect(await vault.read(ada)).toEqual({ sub: ada, waysIn: [] });
+    expect(await vault.app(ada, 'tusk')).toBeUndefined();
+    expect((await vault.read(grace)).account).toBeDefined();
+    expect(await vault.app(grace, 'tusk')).toBeDefined();
 
     // The workspace she alone had with nobody else is gone with its boards and everything on them; the one she shared passed to Grace, who was told.
     expect(await count('workspace', `id = '${w2}'`)).toBe(0);

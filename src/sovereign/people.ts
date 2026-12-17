@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { deleteCredentialsOf } from '../crypto/store';
 import type { Database as AuthStore } from '@sovereignfs/auth/database';
+import { vaultOf } from '../appkey/server/vault';
 import type { Database } from '../db/client';
 import { dbAll, transaction } from '../db/exec';
 import * as postgresSchema from '../db/schema/postgres';
@@ -105,6 +106,8 @@ export async function deletePerson(deps: PeopleDeps, accountId: string): Promise
     await authDatabase.run('DELETE FROM verifications WHERE LOWER(identifier) = ?', [
       String(user.email).toLowerCase(),
     ]);
+  // The keys in Tusk's vault (RFC 0001 §3.1), bound to the account's id: its wrapped keys and every way in to them.
+  await vaultOf(authDatabase).deleteAccount(accountId);
   await authDatabase.run('DELETE FROM users WHERE id = ?', [accountId]);
 
   return {

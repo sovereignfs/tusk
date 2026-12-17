@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { authClient, signInValue } from '../auth/client';
 import { messageFor } from '../auth/messages';
+import { useAppKey } from '../appkey/keys';
 import { forgetKey } from '../cipher/vault';
 import { forgetIdentity } from '../identity';
 import { deleteLocal } from '../local/db';
@@ -24,6 +25,7 @@ interface Preview {
  * sync, when their session has ended.
  */
 export function DeleteAccountSection() {
+  const appKey = useAppKey();
   const client = useSync();
   const accountId = useAccountId();
   const [open, setOpen] = useState(false);
@@ -79,6 +81,7 @@ export function DeleteAccountSection() {
       await deleteLocal(accountId);
       forgetIdentity();
       await forgetKey(accountId).catch(() => undefined);
+      await appKey.forget();
       window.location.assign('/');
     } catch {
       setProblem('That needs a connection.');

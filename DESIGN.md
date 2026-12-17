@@ -460,6 +460,12 @@ applied-mutation records go after 90 days. A device whose cursor is older than t
 
 ## 9. Encryption
 
+**Being replaced** by the suite's encryption ([RFC 0001](docs/rfcs/0001-the-suites-sign-in-and-encryption.md)), task by task (epic 20). Built so far:
+**one app key per account** (20.2, `src/appkey/`), from Tusk's own vault standalone (the SDK's `AppVault` in the auth store, opened in the page with
+the password the person signs in with, a recovery kit shown once) or from core's key release in suite mode (`/keys/return`, the manifest's
+`encryption`). A browser whose key is not open shows `LockedState` and asks for it; the screens never wait for it. Nothing is sealed with it yet: what
+follows describes the age and operator keys, which 20.3 to 20.6 remove.
+
 Two modes, mutually exclusive. By default neither is on, and everything is stored as plain text.
 
 |                  | Personal key                                                       | Operator key                                |

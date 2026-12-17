@@ -4,6 +4,7 @@ import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { messageFor } from '../auth/messages';
 import { changePassword } from '@sovereignfs/auth/client';
 import { authClient, deriveForSignIn } from '../auth/client';
+import { useAppKey } from '../appkey/keys';
 import { Alert, Button, FormField, Input } from '@sovereignfs/ui';
 import { PasskeysPanel } from './PasskeysPanel';
 import { TwoFactorPanel } from './TwoFactorPanel';
@@ -112,6 +113,9 @@ function PasswordForm({ minLength, email }: { minLength: number; email: string }
   const [saved, setSaved] = useState(false);
   const short = next !== '' && next.length < minLength;
   const differs = again !== '' && again !== next;
+  // The keys are wrapped for the new password beside the old before the change, and the old wrap goes after it (RFC 0001 §3.1, auth.md §7.2), so
+  // they never stop opening with whichever password the account has.
+  const { vault } = useAppKey();
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -121,11 +125,19 @@ function PasswordForm({ minLength, email }: { minLength: number; email: string }
     setSaved(false);
     try {
       // Both as sign-in values made with the account's address, never as passwords (auth.md §4, rule 1); every other session ends.
-      const result = await changePassword(authClient, deriveForSignIn, {
-        current,
-        next,
-        address: email,
-      });
+      const result = await changePassword(
+        authClient,
+        deriveForSignIn,
+        { current, next, address: email },
+        vault
+          ? {
+              before: (was, will) => vault.prepareChange(was, will),
+              after: async (prepared, changed) => {
+                if (prepared) await vault.finishChange(prepared, changed);
+              },
+            }
+          : undefined,
+      );
       if (!result.changed) {
         setError(result.message);
         return;

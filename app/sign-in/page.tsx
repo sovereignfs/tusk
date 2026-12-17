@@ -4,6 +4,7 @@ import { SignInForm } from '@/src/auth/screens/SignInForm';
 import { authSettings, mailAvailable, signUpAvailable } from '@/src/auth/server';
 import { getSession } from '@/src/auth/session';
 import { SuitePage } from '@/src/auth/suite-page';
+import { getVault } from '@/src/appkey/server/vault';
 
 // Decided per request from the settings and the visitor's cookies. Left to Next it would be prerendered at build time, with no settings, as the
 // "off" 404 it would then keep.
@@ -23,7 +24,13 @@ export default async function SignInPage({
   if (await getSession()) redirect('/');
   return (
     <AuthShell title="Sign in to Tusk">
-      <SignInForm local={{ canSignUp: await signUpAvailable(), canReset: mailAvailable() }} />
+      <SignInForm
+        local={{
+          canSignUp: await signUpAvailable(),
+          canReset: mailAvailable(),
+          vaultId: await (await getVault()).vaultId(),
+        }}
+      />
     </AuthShell>
   );
 }

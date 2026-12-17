@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { requireSession } from '@/src/auth/session';
+import { keySourceFor } from '@/src/appkey/server/source';
 import { SignedInArea } from '@/src/screens/SignedInArea';
 
 // Everything for someone who is signed in (DESIGN.md §17.2): the session is checked here, and the composition is `SignedInArea`, which the offline shell
@@ -20,6 +21,7 @@ export default async function AppLayout({
       accountId={session.user.id}
       name={session.user.name}
       email={session.user.email}
+      keySource={await keySourceFor(session.user.email)}
       modal={modal}
     >
       {children}

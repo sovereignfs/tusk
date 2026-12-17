@@ -45,7 +45,8 @@ export function ResetForm({
   if (done)
     return (
       <AuthNotice>
-        Your password is changed, and you are signed out everywhere else.{' '}
+        Your password is changed, and you are signed out everywhere else. Have your recovery kit to
+        hand when you sign in: it unlocks Tusk once, and your new password does from then on.{' '}
         <AuthLink href="/sign-in">Sign in</AuthLink>
       </AuthNotice>
     );
