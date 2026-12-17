@@ -5,6 +5,7 @@ import { dbAll } from '../db/exec';
 import { boardsVisibleTo } from './can';
 import { type Details, describe } from './describe';
 import { ACTIVITY_KINDS, ACTIVITY_PAGE, type ActivityKind, type ActivityPage } from './format';
+import { hasSealed } from '../cipher/sealed-form';
 import { openText } from './content';
 import { tablesOf } from './tables';
 
@@ -67,6 +68,13 @@ async function page(
         kind: row.kind as ActivityKind,
         actorName: name(row.actorId),
         text: describe(row.kind as ActivityKind, name(row.actorId), details[index] ?? {}, name),
+        // Sealed names are said in words in the browser, which can open them (task 20.4).
+        ...(hasSealed(details[index])
+          ? {
+              details: details[index] as Details,
+              ...(details[index]?.person ? { personName: name(details[index].person) } : {}),
+            }
+          : {}),
         boardId: row.boardId,
         ...(withBoard ? { boardName: openText('board', row.boardId, 'name', row.boardName) } : {}),
         cardId: row.cardId,

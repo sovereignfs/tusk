@@ -155,6 +155,15 @@ and shows "Waiting for its key" for one it cannot. The workspaces, a board, a ca
 places to move a card to are all opened this way, and the board's operations sealed. **Nothing new is sealed yet** (`SEAL_NEW` is off until slice (c)
 gives keys to the people added); activity, notices, the Inbox and the Planner, and moving or cloning a card to another board, are part 2.
 
+**Slice (b), part 2, done as:** what the server copies of a sealed name (an activity's details, a notice's subject, the Inbox's and the Planner's cards) is
+the sealed value itself, which the browser opens. A copy opens wherever it is found, as long as its container's key is held; a row's own field (`{ id,
+title }`) only if it is that row's. An activity row with anything sealed carries what it kept (`details`, `personName`), and the browser says it in words
+with the same `describe.ts`. **A notice names nothing sealed outside the app:** push, email and core's bell say what happened and not to what ("You were
+assigned a card"), which also mends the line for a notice with no subject, once `You were added to the workspace “”`. **Left, and needed before
+`SEAL_NEW` is turned on:** a sealed card is not cloned or moved to another board, and nothing is moved into a sealed one (`invalid`), since its title,
+description, checklist, comments, labels and history are sealed for its old row and board; the browser has to seal them anew for where they go, with the
+destination's labels to match against.
+
 #### 📋 20.5 — Publishing, export, import and backup
 
 **Goal:** the features that read content on the server do it in the browser.

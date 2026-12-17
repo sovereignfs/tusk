@@ -38,6 +38,7 @@ import { useLocal } from '../sync/react';
 import { localNow, browserZone, nowHere } from '../time';
 import { Alert, Button, Icon } from '@sovereignfs/ui';
 import styles from './PlannerScreen.module.css';
+import { useOpen } from '../boards/content-keys';
 
 /**
  * The Planner (DESIGN.md §25.1), `/planner`: one feed of days, before and after today, of the cards that have a date and are the person's. **The Desk's part is
@@ -120,26 +121,31 @@ export function PlannerScreen() {
   const cards = useLocal(visibleCards);
   const lists = useLocal(listsOf);
   const series = useLocal(seriesOf);
+  // The boards' cards, opened where they are sealed (task 20.4).
+  const opened = useOpen();
 
   /** Reads one chunk of the boards' part, once. A failure is remembered, and a retry makes the read again. */
-  const read = useCallback((index: number): Promise<void> => {
-    let pending = reads.current.get(index);
-    if (!pending) {
-      const { from, to } = chunkRange(index);
-      pending = fetch(`/api/planner?from=${from}&to=${to}`, { cache: 'no-store' })
-        .then(async (reply) => {
-          if (!reply.ok) throw new Error('refused');
-          const body = (await reply.json()) as Planned;
-          setBoards((now) => ({ ...now, [index]: body.cards }));
-        })
-        .catch(() => {
-          reads.current.delete(index);
-          setBoards((now) => ({ ...now, [index]: 'failed' }));
-        });
-      reads.current.set(index, pending);
-    }
-    return pending;
-  }, []);
+  const read = useCallback(
+    (index: number): Promise<void> => {
+      let pending = reads.current.get(index);
+      if (!pending) {
+        const { from, to } = chunkRange(index);
+        pending = fetch(`/api/planner?from=${from}&to=${to}`, { cache: 'no-store' })
+          .then(async (reply) => {
+            if (!reply.ok) throw new Error('refused');
+            const body = await opened((await reply.json()) as Planned);
+            setBoards((now) => ({ ...now, [index]: body.cards }));
+          })
+          .catch(() => {
+            reads.current.delete(index);
+            setBoards((now) => ({ ...now, [index]: 'failed' }));
+          });
+        reads.current.set(index, pending);
+      }
+      return pending;
+    },
+    [open],
+  );
 
   // The first three chunks, then the feed is shown, at today.
   useEffect(() => {

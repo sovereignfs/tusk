@@ -5,6 +5,7 @@ import { dbAll, dbGet } from '../db/exec';
 import { testTarget } from '../db/test-support';
 import { openStoreBesideAuth } from '../sync/test-support';
 import { applyOp } from './apply';
+import { activityOfCard } from './activity-reads';
 import { openText } from './content';
 import type { OpResult } from './format';
 import { SEALED_ARGS } from './sealed-args';
@@ -226,6 +227,93 @@ describe(`content written to a sealed board (${leg})`, () => {
         }),
       ),
     ).toBe('applied');
+  });
+});
+
+describe(`activity of a sealed board (${leg})`, () => {
+  it('gives the browser what the row kept, to say in words, and says it itself only of what is not sealed', async () => {
+    const { card, b } = await sealedBoard();
+    const directory = { profiles: async () => new Map() };
+    const page = await activityOfCard(database, directory, ada, card);
+    const created = page?.activity.find((each) => each.kind === 'card.created');
+    expect(created?.details?.title).toBe(sealedFor('board', b, 'card', card, 'title'));
+    // The server's own sentence is never shown for it; the browser makes one from the opened details.
+    expect(created?.details).toBeDefined();
+
+    const w = id();
+    const plain = id();
+    await run({ op: 'workspace.create', id: w, name: 'Plain' });
+    await run({
+      op: 'board.create',
+      id: plain,
+      workspaceId: w,
+      name: 'Plain board',
+      color: '#16a34a',
+    });
+    const list = await dbGet<{ id: string }>(
+      database,
+      sql`SELECT id FROM ${tablesOf(database).boardList} WHERE board_id = ${plain}`,
+    );
+    const plainCard = id();
+    await run({
+      op: 'card.create',
+      id: plainCard,
+      listId: list?.id,
+      title: 'Plain card',
+      position: 'a0',
+    });
+    const plainPage = await activityOfCard(database, directory, ada, plainCard);
+    const plainRow = plainPage?.activity.find((each) => each.kind === 'card.created');
+    expect(plainRow?.text).toContain('Plain card');
+    expect(plainRow?.details).toBeUndefined();
+  });
+});
+
+describe(`a card carried between boards (${leg})`, () => {
+  it('is not cloned or moved while it is sealed, nor moved into a sealed board, until it can be sealed anew for where it goes', async () => {
+    const sealed = await sealedBoard();
+    const other = await sealedBoard();
+    expect(refusal(await run({ op: 'card.clone', id: sealed.card, newId: id() }))).toBe('invalid');
+    expect(
+      refusal(
+        await run({
+          op: 'card.moveToBoard',
+          id: sealed.card,
+          boardId: other.b,
+          listId: other.backlog,
+          position: 'a1',
+        }),
+      ),
+    ).toBe('invalid');
+    // A plain card, into a sealed board.
+    const w = id();
+    const b = id();
+    const card = id();
+    await run({ op: 'workspace.create', id: w, name: 'Plain' });
+    await run({ op: 'board.create', id: b, workspaceId: w, name: 'Plain board', color: '#16a34a' });
+    const list = await dbGet<{ id: string }>(
+      database,
+      sql`SELECT id FROM ${tablesOf(database).boardList} WHERE board_id = ${b}`,
+    );
+    await run({
+      op: 'card.create',
+      id: card,
+      listId: list?.id,
+      title: 'Plain card',
+      position: 'a0',
+    });
+    expect(refusal(await run({ op: 'card.clone', id: card, newId: id() }))).toBe('applied');
+    expect(
+      refusal(
+        await run({
+          op: 'card.moveToBoard',
+          id: card,
+          boardId: sealed.b,
+          listId: sealed.backlog,
+          position: 'a1',
+        }),
+      ),
+    ).toBe('invalid');
   });
 });
 

@@ -112,4 +112,17 @@ describe('what the server sends, opened', () => {
     expect(waiting).toBe(2);
     expect(hasSealed(value)).toBe(false);
   });
+
+  it('opens a name kept as a copy (an activity, a tile) where it is found, as long as its container’s key is held', async () => {
+    const title = (
+      await sealOp({ op: 'card.rename', id: card, title: 'Ship it' }, { boardId: board }, ringOf)
+    ).title;
+    const activity = crypto.randomUUID();
+    const { value } = await openTree(
+      { activity: [{ id: activity, kind: 'card.created', details: { title }, boardName: title }] },
+      ringOf,
+    );
+    expect(value.activity[0]?.details.title).toBe('Ship it');
+    expect(value.activity[0]?.boardName).toBe('Ship it');
+  });
 });

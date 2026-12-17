@@ -37,3 +37,11 @@ export function readSealed(
 
 /** Whether a stored value is sealed content, by its form alone: what the server's validators check, since they cannot open it. */
 export const isSealedContent = (value: string): boolean => FORM.test(value);
+
+/** Whether anything in `value` is sealed content: a tree with none is shown as it is, with nothing to wait for. */
+export function hasSealed(value: unknown): boolean {
+  if (typeof value === 'string') return readSealed(value) !== undefined;
+  if (Array.isArray(value)) return value.some(hasSealed);
+  if (value === null || typeof value !== 'object') return false;
+  return Object.values(value as Record<string, unknown>).some(hasSealed);
+}

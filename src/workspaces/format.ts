@@ -1,3 +1,4 @@
+import type { Details } from './describe';
 import type { NewKey } from './keys';
 
 /**
@@ -636,6 +637,12 @@ export interface ActivityRow {
   readonly kind: ActivityKind;
   readonly actorName: string;
   readonly text: string;
+  /**
+   * What the row kept, when any of it is sealed (task 20.4): the server cannot say it in words, so the browser opens it and describes it (`describe.ts`), and
+   * `text` is shown only for a row with nothing sealed. `personName` is who it names, if anyone.
+   */
+  readonly details?: Details;
+  readonly personName?: string;
   readonly boardId: string;
   readonly boardName?: string;
   readonly cardId: string | null;
