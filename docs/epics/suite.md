@@ -143,6 +143,18 @@ gives a person their own records of what they can still reach (`key-records.ts`,
 `encryptBytes`, bound to container, table, row and column, `b1.<epoch>.…`). A person's records go with them (`People.deletePerson`), a container's with it.
 Nothing sends a key yet: slice (b) does, with the content.
 
+**Slice (b), part 1, done as:** the server takes sealed content and holds it to its form. A sealed value says what it is for,
+`b1.<epoch>.<scope>.<scopeId>.<table>.<row>.<column>.<ciphertext>` (`src/cipher/sealed-form.ts`, pure), and is bound to it, so a value rewritten to say
+another row does not open. `sealed-args.ts` names the content arguments of each operation, shared by both sides: the browser seals them (`seal-op.ts`, under
+the latest epoch), and the server checks them in the operation's transaction (`content-check.ts`): into a sealed container only a value for that
+container, table, row and column (`invalid` otherwise) under its current epoch (`stale` otherwise), and into one that is not, no sealed value. A sealed
+board's first list is named in the browser (`backlogId`, `backlogName` on `board.create`), and a sealed name's deletion is confirmed in the browser, which
+can read it. In the browser, `src/boards/content-keys.tsx` holds the person's keyrings in memory (read from `GET /api/keys/content` and opened with the app
+key) and makes a new container's key; `src/cipher/open-tree.ts` opens any answer where each value is found, checked against the row and column it is in,
+and shows "Waiting for its key" for one it cannot. The workspaces, a board, a card's dialog, its comments, the archived cards, the boards' index and the
+places to move a card to are all opened this way, and the board's operations sealed. **Nothing new is sealed yet** (`SEAL_NEW` is off until slice (c)
+gives keys to the people added); activity, notices, the Inbox and the Planner, and moving or cloning a card to another board, are part 2.
+
 #### 📋 20.5 — Publishing, export, import and backup
 
 **Goal:** the features that read content on the server do it in the browser.

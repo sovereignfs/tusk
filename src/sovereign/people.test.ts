@@ -254,9 +254,11 @@ describe(`deleting a person (${leg})`, () => {
     // Shared work. W1: Ada alone owns it, Grace is in it. W2: Ada alone is in it. W3: Grace's, with Ada a member.
     const [w1, w2, w3] = [id(), id(), id()];
     const [b1, b2, b3] = [id(), id(), id()];
-    // W1 and its board, W2, and W3 and its board are sealed, so each holder has a record of their keys (RFC 0001 §3.3).
-    const key = (who: string) => ({ epoch: 1 as const, record: `rec_${who}_${'A'.repeat(40)}` });
-    await run(ada, { op: 'workspace.create', id: w1, name: 'Ada and Grace', key: key('w1') });
+    await run(ada, {
+      op: 'workspace.create',
+      id: w1,
+      name: 'Ada and Grace',
+    });
     await run(ada, { op: 'member.add', workspaceId: w1, email: t.grace.email });
     await run(ada, {
       op: 'board.create',
@@ -264,9 +266,12 @@ describe(`deleting a person (${leg})`, () => {
       workspaceId: w1,
       name: 'Shared board',
       color: '#2563eb',
-      key: key('b1'),
     });
-    await run(ada, { op: 'workspace.create', id: w2, name: 'Only Ada', key: key('w2') });
+    await run(ada, {
+      op: 'workspace.create',
+      id: w2,
+      name: 'Only Ada',
+    });
     await run(ada, {
       op: 'board.create',
       id: b2,
@@ -274,7 +279,11 @@ describe(`deleting a person (${leg})`, () => {
       name: 'Private board',
       color: '#16a34a',
     });
-    await run(grace, { op: 'workspace.create', id: w3, name: 'Grace owns', key: key('w3') });
+    await run(grace, {
+      op: 'workspace.create',
+      id: w3,
+      name: 'Grace owns',
+    });
     await run(grace, { op: 'member.add', workspaceId: w3, email: t.ada.email });
     await run(grace, {
       op: 'board.create',
@@ -282,7 +291,6 @@ describe(`deleting a person (${leg})`, () => {
       workspaceId: w3,
       name: 'Grace board',
       color: '#dc2626',
-      key: key('b3'),
     });
     await run(ada, { op: 'board.join', id: b3 });
     const lists = async (board: string) =>
@@ -326,6 +334,19 @@ describe(`deleting a person (${leg})`, () => {
     await run(ada, { op: 'item.add', id: id(), cardId: k1, title: 'An item', position: 'a0' });
     await run(ada, { op: 'board.publish', id: b1 });
 
+    // Each holds a record of the keys of what they made, as a sealed create keeps one (task 20.4): Ada of W1, B1 and W2, Grace of W3 and B3.
+    for (const [who, scope, scopeId] of [
+      [ada, 'workspace', w1],
+      [ada, 'board', b1],
+      [ada, 'workspace', w2],
+      [grace, 'workspace', w3],
+      [grace, 'board', b3],
+    ] as const)
+      await dbAll(
+        database,
+        sql`INSERT INTO ${tablesOf(database).contentKey} (scope, scope_id, account_id, epoch, record, created_at, updated_at)
+            VALUES (${scope}, ${scopeId}, ${who}, 1, ${`rec_${'A'.repeat(40)}`}, ${NOW}, ${NOW}) RETURNING account_id`,
+      );
     const before = {
       graceDesk: await count('desk_list', `owner_id = '${grace}'`),
       graceCredential: await count('credential', `account_id = '${grace}'`),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { KEY_RECORD } from '../workspaces/keys';
-import { isSealedContent, openContent, sealContent } from './content';
+import { isSealedContent, openContent, readSealed, sealContent } from './content';
 import {
   type Keyring,
   latestEpoch,
@@ -61,44 +61,47 @@ describe('a keyring and a holder’s record of it', () => {
 });
 
 describe('content sealed under a keyring', () => {
-  it('opens as it was written, for its own row and column, under the epoch it names', async () => {
+  it('opens as it was written, under the epoch it names, and says what it is for', async () => {
     const ring = nextEpoch(newKeyring());
     const first = await sealContent(ring, 1, target, 'Fix the login');
     const second = await sealContent(ring, 2, target, 'Fix the login, again ✓');
     expect(isSealedContent(first)).toBe(true);
-    expect(first.startsWith('b1.1.')).toBe(true);
+    expect(first.startsWith(`b1.1.board.${target.scopeId}.card.${target.row}.title.`)).toBe(true);
     expect(second.startsWith('b1.2.')).toBe(true);
     expect(first).not.toContain('login');
-    expect(await openContent(ring, target, first)).toBe('Fix the login');
-    expect(await openContent(ring, target, second)).toBe('Fix the login, again ✓');
+    expect(readSealed(second)).toMatchObject({ epoch: 2, target });
+    expect(await openContent(ring, first)).toBe('Fix the login');
+    expect(await openContent(ring, second, { row: target.row, column: 'title' })).toBe(
+      'Fix the login, again ✓',
+    );
   });
 
-  it('refuses a value moved to another row, column, table or container, an epoch not held, a changed epoch, and text', async () => {
+  it('refuses a value opened where it does not belong, a form rewritten to say another target or epoch, an epoch not held, and text', async () => {
     const ring = nextEpoch(newKeyring());
     const sealed = await sealContent(ring, 2, target, 'Secret');
+    // Where it is found is not where it says it is for.
     for (const elsewhere of [
-      { ...target, row: crypto.randomUUID() },
-      { ...target, column: 'description' },
-      { ...target, table: 'comment' },
-      { ...target, scopeId: crypto.randomUUID() },
+      { row: crypto.randomUUID() },
+      { column: 'description' },
+      { table: 'comment' },
     ])
-      await expect(openContent(ring, elsewhere, sealed)).rejects.toMatchObject({
+      await expect(openContent(ring, sealed, elsewhere)).rejects.toMatchObject({
         kind: 'wrong_key',
       });
+    // The form rewritten to say another row, column or epoch: the ciphertext is bound to what it was sealed for, and does not open.
+    for (const rewritten of [
+      sealed.replace(target.row, crypto.randomUUID()),
+      sealed.replace('.title.', '.description.'),
+      sealed.replace(/^b1\.2\./, 'b1.1.'),
+    ])
+      await expect(openContent(ring, rewritten)).rejects.toMatchObject({ kind: 'wrong_key' });
     // Someone given only the first epoch does not open what was written under the second.
     await expect(
-      openContent(new Map([[1, ring.get(1) as Uint8Array<ArrayBuffer>]]), target, sealed),
-    ).rejects.toMatchObject({
-      kind: 'wrong_key',
-    });
-    // An epoch rewritten to an older one does not open under that one's key.
-    await expect(
-      openContent(ring, target, sealed.replace(/^b1\.2\./, 'b1.1.')),
-    ).rejects.toMatchObject({
-      kind: 'wrong_key',
-    });
+      openContent(new Map([[1, ring.get(1) as Uint8Array<ArrayBuffer>]]), sealed),
+    ).rejects.toMatchObject({ kind: 'wrong_key' });
     for (const text of ['Secret', 'b1.x.abc', 'b1.0.abc', 'b1.1.'])
-      await expect(openContent(ring, target, text)).rejects.toMatchObject({ kind: 'malformed' });
+      await expect(openContent(ring, text)).rejects.toMatchObject({ kind: 'malformed' });
     expect(isSealedContent('Secret')).toBe(false);
+    expect(readSealed('Secret')).toBeUndefined();
   });
 });

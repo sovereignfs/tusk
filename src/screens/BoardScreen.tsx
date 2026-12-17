@@ -53,6 +53,7 @@ import { ListColumn } from './ListColumn';
 import { BOARD_ACTION, COLUMN_ADD_CARD } from './footer-actions';
 import { listOnScreen, useColumnAddress } from './useColumnAddress';
 import styles from './BoardScreen.module.css';
+import { useOpen } from '../boards/content-keys';
 
 /**
  * A board (DESIGN.md §14, §17.5): its header, a thin band of its colour, and its lists side by side, scrolling sideways. The board is **read by the
@@ -580,17 +581,18 @@ function ArchivedDialog({
   const [cards, setCards] = useState<readonly ArchivedCard[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [deleting, setDeleting] = useState<ArchivedCard | null>(null);
+  const open = useOpen();
 
   const read = useCallback(async () => {
     try {
       const reply = await fetch(`/api/boards/${boardId}/archived`, { cache: 'no-store' });
       if (!reply.ok) return setFailed(true);
-      setCards(((await reply.json()) as { cards: ArchivedCard[] }).cards);
+      setCards((await open((await reply.json()) as { cards: ArchivedCard[] })).cards);
       setFailed(false);
     } catch {
       setFailed(true);
     }
-  }, [boardId]);
+  }, [boardId, open]);
   useEffect(() => {
     void read();
   }, [read]);

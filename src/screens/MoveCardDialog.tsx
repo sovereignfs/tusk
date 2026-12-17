@@ -8,6 +8,7 @@ import type { BoardStore } from '../boards/store';
 import { Alert, Button, Dialog, FormField, Select } from '@sovereignfs/ui';
 import type { MoveTargets } from '../workspaces/format';
 import styles from './BoardScreen.module.css';
+import { useOpen } from '../boards/content-keys';
 
 /**
  * Moving a card (DESIGN.md §15.7): to another list of this board, or to a list of another board of the same workspace that the person is a member of, at
@@ -33,6 +34,7 @@ export function MoveCardDialog({
   const [boardId, setBoardId] = useState(view.board.id);
   const [listId, setListId] = useState(view.lists[0]?.id ?? '');
   const [busy, setBusy] = useState(false);
+  const open = useOpen();
 
   useEffect(() => {
     void (async () => {
@@ -41,12 +43,12 @@ export function MoveCardDialog({
           cache: 'no-store',
         });
         if (!reply.ok) return setFailed(true);
-        setTargets((await reply.json()) as MoveTargets);
+        setTargets(await open((await reply.json()) as MoveTargets));
       } catch {
         setFailed(true);
       }
     })();
-  }, [view.board.id]);
+  }, [open, view.board.id]);
 
   const elsewhere = boardId !== view.board.id;
   const there = targets?.boards.find((each) => each.id === boardId);

@@ -30,6 +30,8 @@ import {
 } from './format';
 import { open, openText, seal, sealText } from './content';
 import type { KeyScope } from './keys';
+import { isSealedContent } from '../cipher/sealed-form';
+import { contentRefusal } from './content-check';
 import { tablesOf } from './tables';
 
 /**
@@ -83,6 +85,9 @@ export async function applyOp(
       );
       if (fresh.length === 0) return { status: 'applied', replay: true, rows: {} } as const;
 
+      // Content goes where it says it is for, sealed or not as its container is (task 20.4): by its form, since it is not read.
+      const content = await contentRefusal(tx, request);
+      if (content) throw new Refused(content);
       const before = await capture(tx, request);
       const rows = await run(tx, accountId, request, options.now, target);
       await record(tx, accountId, request, before, rows, options.now);
@@ -145,8 +150,9 @@ async function run(
         sql`SELECT name FROM ${t.workspace} WHERE id = ${request.id} AND id IN ${workspacesOwnedBy(tx, accountId)}`,
       );
       if (!found) throw new Refused('not_found');
-      if (openText('workspace', request.id, 'name', found.name) !== request.name)
-        throw new Refused('invalid');
+      // A sealed name is compared in the browser, which can read it: here the confirmation is a value sealed for this name (`content-check.ts`).
+      const stored = openText('workspace', request.id, 'name', found.name);
+      if (!isSealedContent(stored) && stored !== request.name) throw new Refused('invalid');
       await deleteWorkspace(tx, request.id);
       return { deleted: request.id };
     }
@@ -241,12 +247,15 @@ async function run(
         sql`INSERT INTO ${t.boardMember} (board_id, account_id, workspace_id, role, created_at)
             VALUES (${request.id}, ${accountId}, ${request.workspaceId}, 'owner', ${now}) RETURNING account_id`,
       );
-      const backlog = crypto.randomUUID();
-      await dbAll(
+      const backlog = request.backlogId ?? crypto.randomUUID();
+      const backlogName = request.backlogName ?? 'Backlog';
+      const listed = await dbAll(
         tx,
         sql`INSERT INTO ${t.boardList} (id, board_id, name, position, created_at, updated_at)
-            VALUES (${backlog}, ${request.id}, ${sealText('board_list', backlog, 'name', 'Backlog')}, ${first()}, ${now}, ${now}) RETURNING id`,
+            VALUES (${backlog}, ${request.id}, ${sealText('board_list', backlog, 'name', backlogName)}, ${first()}, ${now}, ${now})
+            ON CONFLICT (id) DO NOTHING RETURNING id`,
       );
+      if (listed.length === 0) throw new Refused('not_found');
       return {
         board: {
           id: request.id,
@@ -448,8 +457,9 @@ async function run(
         sql`SELECT name, workspace_id AS "workspaceId" FROM ${t.board} WHERE id = ${request.id} AND id IN ${boardsAdministeredBy(tx, accountId)}`,
       );
       if (!found) throw new Refused('not_found');
-      if (openText('board', request.id, 'name', found.name) !== request.name)
-        throw new Refused('invalid');
+      // A sealed name is compared in the browser, which can read it: here the confirmation is a value sealed for this name (`content-check.ts`).
+      const stored = openText('board', request.id, 'name', found.name);
+      if (!isSealedContent(stored) && stored !== request.name) throw new Refused('invalid');
       await deleteBoard(tx, request.id);
       await dbAll(
         tx,

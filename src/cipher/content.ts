@@ -1,25 +1,21 @@
 import { decryptBytes, encryptBytes, importDocumentKey } from '@sovereignfs/sdk/keys';
 import { fromBase64Url, toBase64Url } from './base64';
 import { CipherError } from './errors';
-import type { KeyScope, Keyring } from './keyring';
+import type { Keyring } from './keyring';
+import { type ContentTarget, FORM, PREFIX, readSealed } from './sealed-form';
+
+export { type ContentTarget, isSealedContent, readSealed } from './sealed-form';
 
 /**
  * **A workspace's or a board's content, sealed in the browser** (RFC 0001 §2, §3.3, task 20.4): a name, a title, a description, a comment, each sealed whole
  * with the SDK's `encryptBytes` under the container's key of one epoch, **bound to the container, the table, the row and the column**, with the epoch as the
  * version, so that the server cannot move a value to another row or field, or pass an old epoch's value off as a newer one, unnoticed.
  *
- * Stored as `b1.<epoch>.<base64url>`: the epoch says which key opens it, and the prefix tells it from text. Nothing here talks to a server.
+ * **The form says what it is for:** `b1.<epoch>.<scope>.<scopeId>.<table>.<row>.<column>.<base64url>`. The server checks a write by it without opening
+ * anything (the value is for the row and column written, under the container's current epoch), and the browser opens any answer the same way (`open-tree.ts`),
+ * checking that a value is where it says it is. The target in the form is also what the ciphertext is bound to, so a form rewritten to say another row
+ * does not open. Nothing here talks to a server.
  */
-export interface ContentTarget {
-  readonly scope: KeyScope;
-  readonly scopeId: string;
-  readonly table: string;
-  readonly row: string;
-  readonly column: string;
-}
-
-const PREFIX = 'b1';
-const FORM = /^b1\.([1-9][0-9]{0,9})\.([A-Za-z0-9_-]+)$/;
 
 const documentOf = (target: ContentTarget) =>
   JSON.stringify([
@@ -31,9 +27,6 @@ const documentOf = (target: ContentTarget) =>
     target.row,
     target.column,
   ]);
-
-/** Whether a stored value is sealed content, by its form alone: what the server's validators check, since they cannot open it. */
-export const isSealedContent = (value: string): boolean => FORM.test(value);
 
 const keyOf = async (ring: Keyring, epoch: number) => {
   const raw = ring.get(epoch);
@@ -59,23 +52,36 @@ export async function sealContent(
     { documentId: documentOf(target), version: epoch },
     new TextEncoder().encode(text),
   );
-  return `${PREFIX}.${epoch}.${toBase64Url(new Uint8Array(sealed))}`;
+  const where = [target.scope, target.scopeId, target.table, target.row, target.column].join('.');
+  const value = `${PREFIX}.${epoch}.${where}.${toBase64Url(new Uint8Array(sealed))}`;
+  if (!FORM.test(value)) throw new CipherError('malformed');
+  return value;
 }
 
-/** The text sealed in `value` for `target`: `malformed` if it is not sealed content, `wrong_key` if this keyring does not open it for this target. */
+/**
+ * The text sealed in `value`: `malformed` if it is not sealed content, `wrong_key` if this keyring does not open it. With `expected`, a value that says it is
+ * for another target is `wrong_key` too, so that a value is opened only where it belongs.
+ */
 export async function openContent(
   ring: Keyring,
-  target: ContentTarget,
   value: string,
+  expected?: Partial<ContentTarget>,
 ): Promise<string> {
-  const match = FORM.exec(value);
-  const bytes = match?.[2] ? fromBase64Url(match[2]) : null;
-  if (!match || !bytes) throw new CipherError('malformed');
-  const epoch = Number(match[1]);
-  const key = await keyOf(ring, epoch);
+  const read = readSealed(value);
+  const bytes = read ? fromBase64Url(read.ciphertext) : null;
+  if (!read || !bytes) throw new CipherError('malformed');
+  if (expected)
+    for (const [name, want] of Object.entries(expected))
+      if (want !== undefined && read.target[name as keyof ContentTarget] !== want)
+        throw new CipherError('wrong_key');
+  const key = await keyOf(ring, read.epoch);
   let opened: Uint8Array;
   try {
-    opened = await decryptBytes(key, { documentId: documentOf(target), version: epoch }, bytes);
+    opened = await decryptBytes(
+      key,
+      { documentId: documentOf(read.target), version: read.epoch },
+      bytes,
+    );
   } catch {
     throw new CipherError('wrong_key');
   }

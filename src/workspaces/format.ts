@@ -97,6 +97,9 @@ export type Op =
       readonly color: string;
       /** The creator's record of the board's first key, as for a workspace. */
       readonly key?: NewKey;
+      /** The board's first list, its id and name chosen in the browser, so that a sealed board's is sealed; `Backlog`, made here, when absent. */
+      readonly backlogId?: string;
+      readonly backlogName?: string;
     }
   /** `position` is chosen by the device between the neighbours it sees (DESIGN.md §10.4): a new list goes at the end. */
   | {

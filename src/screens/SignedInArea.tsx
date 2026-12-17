@@ -2,6 +2,7 @@
 
 import { type ReactNode, useEffect } from 'react';
 import { AccountMenu } from '../auth/screens/AccountMenu';
+import { ContentKeysProvider } from '../boards/content-keys';
 import { WorkspacesProvider } from '../boards/workspaces';
 import { rememberIdentity } from '../identity';
 import { site } from '../site';
@@ -55,28 +56,30 @@ export function SignedInArea({
           <ReminderSync accountId={accountId} />
           {/* Registers the service worker in production, and says when a new version is ready (`@sovereignfs/pwa`). */}
           <ServiceWorkerRegistration appName="Tusk" />
-          <NotificationsProvider>
-            <WorkspacesProvider>
-              <MobileNavProvider>
-                <AppShell
-                  name={site.name}
-                  toolbar={<SidebarToggle />}
-                  bell={<NotificationBell />}
-                  account={<AccountMenu accountId={accountId} name={name} email={email} />}
-                  // The footer of five, on a phone only (DESIGN.md §18): the design system's `ResponsiveSurface` draws it there and nothing beside the sidebar.
-                  footer={<ResponsiveSurface web={null} mobile={<PhoneFooter />} />}
-                >
-                  {/* The app key, when it is locked and there is a network to unlock it with. */}
-                  <KeyPrompt />
-                  <AppFrame>
-                    {/* The Desk's own columns. */}
-                    <Frame>{children}</Frame>
-                  </AppFrame>
-                  {modal}
-                </AppShell>
-              </MobileNavProvider>
-            </WorkspacesProvider>
-          </NotificationsProvider>
+          <ContentKeysProvider accountId={accountId}>
+            <NotificationsProvider>
+              <WorkspacesProvider>
+                <MobileNavProvider>
+                  <AppShell
+                    name={site.name}
+                    toolbar={<SidebarToggle />}
+                    bell={<NotificationBell />}
+                    account={<AccountMenu accountId={accountId} name={name} email={email} />}
+                    // The footer of five, on a phone only (DESIGN.md §18): the design system's `ResponsiveSurface` draws it there and nothing beside the sidebar.
+                    footer={<ResponsiveSurface web={null} mobile={<PhoneFooter />} />}
+                  >
+                    {/* The app key, when it is locked and there is a network to unlock it with. */}
+                    <KeyPrompt />
+                    <AppFrame>
+                      {/* The Desk's own columns. */}
+                      <Frame>{children}</Frame>
+                    </AppFrame>
+                    {modal}
+                  </AppShell>
+                </MobileNavProvider>
+              </WorkspacesProvider>
+            </NotificationsProvider>
+          </ContentKeysProvider>
         </KeyProvider>
       </SyncProvider>
     </AppKeyProvider>

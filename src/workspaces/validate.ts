@@ -11,6 +11,7 @@ import {
 import { HEX_COLOR } from '../lists/colors';
 import { isPosition } from '../position';
 import { OPS, type OpName, type OpRequest, WORKSPACE_LIMITS } from './format';
+import { isSealedContent } from '../cipher/sealed-form';
 import { parseNewKey } from './keys';
 
 /**
@@ -21,10 +22,25 @@ import { parseNewKey } from './keys';
  */
 const no = (reason: string): Parsed<never> => ({ ok: false, reason });
 
-const NAME = text(1, WORKSPACE_LIMITS.nameChars);
+/**
+ * **Content may come sealed** (RFC 0001 §4, task 20.4): a value in the form of sealed content is taken in place of text, up to what text of the field's
+ * length can seal to, since the server cannot count its characters. Whether it belongs where it is written, and under which epoch, is `apply.ts`'s to check
+ * (`content-check.ts`); whether plain text is allowed there too.
+ */
+export const sealedLimit = (chars: number): number => Math.ceil(((4 * chars + 64) * 4) / 3) + 256;
+const content =
+  (chars: number, plain: Parser<string>): Parser<string> =>
+  (value) =>
+    typeof value === 'string' && isSealedContent(value)
+      ? value.length <= sealedLimit(chars)
+        ? { ok: true, value }
+        : { ok: false, reason: 'too long' }
+      : plain(value);
+
+const NAME = content(WORKSPACE_LIMITS.nameChars, text(1, WORKSPACE_LIMITS.nameChars));
 
 /** The arguments each kind takes, beside `opId` and `op`. */
-const ARGUMENTS: Record<OpName, readonly string[]> = {
+export const ARGUMENTS: Record<OpName, readonly string[]> = {
   'workspace.create': ['id', 'name', 'key'],
   'workspace.rename': ['id', 'name'],
   'workspace.delete': ['id', 'name'],
@@ -32,7 +48,7 @@ const ARGUMENTS: Record<OpName, readonly string[]> = {
   'member.setRole': ['workspaceId', 'accountId', 'role'],
   'member.remove': ['workspaceId', 'accountId'],
   'member.leave': ['workspaceId'],
-  'board.create': ['id', 'workspaceId', 'name', 'color', 'key'],
+  'board.create': ['id', 'workspaceId', 'name', 'color', 'key', 'backlogId', 'backlogName'],
   'list.create': ['id', 'boardId', 'name', 'position'],
   'list.rename': ['id', 'name'],
   'list.move': ['id', 'position'],
@@ -78,18 +94,27 @@ const ARGUMENTS: Record<OpName, readonly string[]> = {
 };
 
 /** A comment is text with its line breaks, kept as written; a blank one is not a comment. */
-const COMMENT = text(1, WORKSPACE_LIMITS.commentChars);
+const COMMENT = content(WORKSPACE_LIMITS.commentChars, text(1, WORKSPACE_LIMITS.commentChars));
 
 /** A label's name may be empty: a colour alone is a label (DESIGN.md §15.2). */
-const LABEL_NAME = text(0, WORKSPACE_LIMITS.labelNameChars);
+const LABEL_NAME = content(
+  WORKSPACE_LIMITS.labelNameChars,
+  text(0, WORKSPACE_LIMITS.labelNameChars),
+);
 
 const VISIBILITY = oneOf('public', 'private');
 
-const BOARD_DESCRIPTION = text(0, WORKSPACE_LIMITS.boardDescriptionChars);
+const BOARD_DESCRIPTION = content(
+  WORKSPACE_LIMITS.boardDescriptionChars,
+  text(0, WORKSPACE_LIMITS.boardDescriptionChars),
+);
 
-const DESCRIPTION = text(0, WORKSPACE_LIMITS.descriptionChars);
+const DESCRIPTION = content(
+  WORKSPACE_LIMITS.descriptionChars,
+  text(0, WORKSPACE_LIMITS.descriptionChars),
+);
 
-const TITLE = text(1, WORKSPACE_LIMITS.cardTitleChars);
+const TITLE = content(WORKSPACE_LIMITS.cardTitleChars, text(1, WORKSPACE_LIMITS.cardTitleChars));
 
 const POSITION: Parser<string> = (value) =>
   typeof value === 'string' && value.length <= WORKSPACE_LIMITS.positionChars && isPosition(value)
@@ -207,6 +232,17 @@ export function parseOp(value: unknown): Parsed<OpRequest> {
         return no('color: not a colour');
       const key = parseNewKey(value.key);
       if (!key.ok) return no(key.reason);
+      // The first list, named in the browser so that a sealed board's is sealed too: both or neither.
+      if ((value.backlogId === undefined) !== (value.backlogName === undefined))
+        return no('backlog: an id and a name, or neither');
+      let backlog: { backlogId: string; backlogName: string } | undefined;
+      if (value.backlogId !== undefined) {
+        const backlogId = uuid(value.backlogId);
+        const backlogName = NAME(value.backlogName);
+        if (!backlogId.ok || !backlogName.ok || backlogId.value === id.value)
+          return no('backlog: not a list');
+        backlog = { backlogId: backlogId.value, backlogName: backlogName.value };
+      }
       return {
         ok: true,
         value: {
@@ -217,6 +253,7 @@ export function parseOp(value: unknown): Parsed<OpRequest> {
           name: name.value,
           color: value.color,
           ...(key.value ? { key: key.value } : {}),
+          ...backlog,
         },
       };
     }

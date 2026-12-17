@@ -1,8 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { hasSealed, maskTree } from '../cipher/open-tree';
 import type { BoardView, Op, OpRefusal, OpResult } from '../workspaces/format';
+import { sealOp } from '../workspaces/seal-op';
 import { settled, showingBoard } from './board-optimistic';
+import { useContentKeys, useOpen } from './content-keys';
 
 /**
  * A board held in memory (DESIGN.md §14.7): **read from the server and not kept on the device.** A change shows at once and is sent through the one door
@@ -12,6 +15,9 @@ import { settled, showingBoard } from './board-optimistic';
  * It has no live updates (phase 2). Every operation moves the board's `version` on; while the board is open and visible the browser asks for the
  * version every twenty seconds and when the person comes back, and reads the board again if it moved, once nothing of its own is waiting to be sent.
  * Offline, the board stays on the screen as it was, read-only, and says it needs a connection.
+ *
+ * **A sealed board is opened here and sealed here** (RFC 0001 §4, task 20.4): what the server sends is opened with the board's key before it is shown, and
+ * an operation's content is sealed before it is sent, so that the screens see text either way. A key that arrives later reads the board again.
  */
 export const POLL_MS = 20_000;
 
@@ -47,11 +53,15 @@ export function useBoard(
   initial: BoardView,
   onFailure: (reason: BoardFailure) => void,
 ): BoardStore {
-  const [view, setView] = useState(initial);
+  const [view, setView] = useState(() => (hasSealed(initial) ? maskTree(initial) : initial));
+  const open = useOpen();
+  const { ringOf } = useContentKeys();
+  /** Whether the board as last read had anything sealed in it: a key that arrives then opens it. */
+  const sealedLast = useRef(hasSealed(initial));
   const [offline, setOffline] = useState(false);
   const [gone, setGone] = useState(false);
   /** The board as the server last said it was, with the answers to what has been sent since: where a refusal puts the screen back. */
-  const confirmed = useRef(initial);
+  const confirmed = useRef(sealedLast.current ? maskTree(initial) : initial);
   /** Operations shown and not yet answered. */
   const pending = useRef(0);
   /** Raised by a refusal, so that what was queued behind it (made on top of what was refused) is dropped and not sent. */
@@ -78,14 +88,22 @@ export function useBoard(
         return true;
       }
       if (!reply.ok) return false;
-      adopt((await reply.json()) as BoardView);
+      const read = (await reply.json()) as BoardView;
+      sealedLast.current = hasSealed(read);
+      adopt(await open(read));
       setOffline(false);
       return true;
     } catch {
       setOffline(true);
       return false;
     }
-  }, [adopt, id]);
+  }, [adopt, id, open]);
+
+  // The board the server rendered, opened; and opened again when a key arrives, by reading it afresh, once nothing of ours is on its way.
+  useEffect(() => {
+    if (!sealedLast.current || pending.current > 0) return;
+    void reload();
+  }, [reload]);
 
   const send = useCallback(
     async (op: Op, mine: number): Promise<boolean> => {
@@ -96,15 +114,18 @@ export function useBoard(
       }
       let failure: BoardFailure;
       try {
+        const sent = await sealOp(op, { boardId: id }, ringOf);
         const reply = await fetch('/api/ops', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ opId: crypto.randomUUID(), ...op }),
+          body: JSON.stringify({ opId: crypto.randomUUID(), ...sent }),
         });
         if (!reply.ok) {
           failure = reply.status === 400 ? 'invalid' : reply.status === 429 ? 'rate' : 'offline';
         } else {
-          const result = (await reply.json()) as OpResult;
+          const answer = (await reply.json()) as OpResult;
+          const result =
+            answer.status === 'applied' ? { ...answer, rows: await open(answer.rows) } : answer;
           if (result.status === 'applied') {
             setOffline(false);
             confirmed.current = settled(showingBoard(confirmed.current, op), op, result.rows);
@@ -131,7 +152,7 @@ export function useBoard(
       else await reload();
       return false;
     },
-    [reload],
+    [id, open, reload, ringOf],
   );
 
   const perform = useCallback(

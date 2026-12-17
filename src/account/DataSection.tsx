@@ -13,6 +13,7 @@ import { ImportSection } from './ImportSection';
 import { Button } from '@sovereignfs/ui';
 import type { Publication } from '../workspaces/format';
 import styles from './Account.module.css';
+import { useOpen } from '../boards/content-keys';
 
 /**
  * Settings, Data (DESIGN.md §19): when this device last heard from the server, read from the device; and the boards of the person that are published
@@ -27,17 +28,20 @@ export function DataSection() {
   const at = useLocal(async (db) => ({ at: await lastSyncedAt(db) }));
   const [published, setPublished] = useState<readonly Publication[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const open = useOpen();
 
   const read = useCallback(async () => {
     try {
       const reply = await fetch('/api/publications', { cache: 'no-store' });
       if (!reply.ok) return setFailed(true);
-      setPublished(((await reply.json()) as { publications: Publication[] }).publications);
+      setPublished(
+        (await open((await reply.json()) as { publications: Publication[] })).publications,
+      );
       setFailed(false);
     } catch {
       setFailed(true);
     }
-  }, []);
+  }, [open]);
   useEffect(() => {
     void read();
   }, [read]);

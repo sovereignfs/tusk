@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useBoardPeople, useBoardStore } from '../boards/context';
+import { useContentKeys, useOpen, useOpened } from '../boards/content-keys';
 import { DuePicker } from '../dates/DuePicker';
 import { formatDue } from '../format-due';
 import { nowHere } from '../time';
@@ -33,8 +34,17 @@ import styles from './CardDialog.module.css';
  *
  * Left for the tasks that make them: labels, assignees and the due date as chips, the checklist, and Comments and Activity as tabs.
  */
-export function CardDialog({ detail: first }: { detail: CardDetail }) {
+export function CardDialog({ detail: sent }: { detail: CardDetail }) {
+  // A sealed card is opened before it is shown (task 20.4): the dialog takes its fields once, so it waits for them, and starts again when a key opens more.
+  const { value, ready } = useOpened(sent);
+  const { version } = useContentKeys();
+  if (!ready) return null;
+  return <OpenCard key={version} detail={value} />;
+}
+
+function OpenCard({ detail: first }: { detail: CardDetail }) {
   const store = useBoardStore();
+  const open = useOpen();
   const router = useRouter();
   const editable = store.editable;
   // The card as the board holds it, which is what changes at once when its due date is set.
@@ -76,7 +86,7 @@ export function CardDialog({ detail: first }: { detail: CardDetail }) {
         const reply = await fetch(`/api/cards/${detail.id}`, { cache: 'no-store' });
         if (reply.status === 404) return close();
         if (!reply.ok || !alive) return;
-        const next = ((await reply.json()) as { card: CardDetail }).card;
+        const next = (await open((await reply.json()) as { card: CardDetail })).card;
         // Typed in since the read began: what is on the screen is newer than what was read.
         if (touched.current !== started) return;
         saved.current = { title: next.title, description: next.description ?? '' };
@@ -91,7 +101,7 @@ export function CardDialog({ detail: first }: { detail: CardDetail }) {
       alive = false;
     };
     // Only when the board's version moves: the drafts are read as they are then.
-  }, [version, detail.id]);
+  }, [version, detail.id, open]);
 
   async function leaveTitle() {
     const next = title.trim();

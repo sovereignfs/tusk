@@ -1,0 +1,279 @@
+import { sql } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Database } from '../db/client';
+import { dbAll, dbGet } from '../db/exec';
+import { testTarget } from '../db/test-support';
+import { openStoreBesideAuth } from '../sync/test-support';
+import { applyOp } from './apply';
+import { openText } from './content';
+import type { OpResult } from './format';
+import { SEALED_ARGS } from './sealed-args';
+import { tablesOf } from './tables';
+import { sealedFor } from './testing/sealed';
+import { parseOp, sealedLimit } from './validate';
+
+/**
+ * Content written to a sealed workspace or board (RFC 0001 §4, task 20.4, slice (b)), on every form of the database: the server cannot read it, so it holds
+ * it to its form, sealed for the very container, table, row and column it is written to, under the container's current epoch; and it takes no sealed
+ * value into a container that is not sealed. The values here have the form and no real ciphertext, which is all the server ever sees of one.
+ */
+const { leg } = testTarget();
+let database: Database;
+let close: () => Promise<void>;
+beforeAll(async () => {
+  ({ database, close } = await openStoreBesideAuth());
+});
+afterAll(async () => {
+  await close();
+});
+
+const NOW = 1_800_000_000_000;
+const ada = crypto.randomUUID();
+const record = `rec_${'A'.repeat(40)}`;
+const id = () => crypto.randomUUID();
+
+async function run(value: Record<string, unknown>): Promise<OpResult> {
+  const parsed = parseOp({ opId: crypto.randomUUID(), ...value });
+  if (!parsed.ok) throw new Error(parsed.reason);
+  return applyOp(database, ada, parsed.value, { now: NOW });
+}
+const refusal = (result: OpResult) => (result.status === 'refused' ? result.code : 'applied');
+
+/** A sealed workspace with a sealed board on it, and a list and a card on the board, all made as the browser makes them. */
+async function sealedBoard() {
+  const w = id();
+  const b = id();
+  const backlog = id();
+  const card = id();
+  expect(
+    refusal(
+      await run({
+        op: 'workspace.create',
+        id: w,
+        name: sealedFor('workspace', w, 'workspace', w, 'name'),
+        key: { epoch: 1, record },
+      }),
+    ),
+  ).toBe('applied');
+  expect(
+    refusal(
+      await run({
+        op: 'board.create',
+        id: b,
+        workspaceId: w,
+        name: sealedFor('board', b, 'board', b, 'name'),
+        color: '#16a34a',
+        key: { epoch: 1, record },
+        backlogId: backlog,
+        backlogName: sealedFor('board', b, 'board_list', backlog, 'name'),
+      }),
+    ),
+  ).toBe('applied');
+  expect(
+    refusal(
+      await run({
+        op: 'card.create',
+        id: card,
+        listId: backlog,
+        title: sealedFor('board', b, 'card', card, 'title'),
+        position: 'a0',
+      }),
+    ),
+  ).toBe('applied');
+  return { w, b, backlog, card };
+}
+
+describe(`content written to a sealed board (${leg})`, () => {
+  it('is kept as it was sent, every kind of it, and a sealed name confirms a deletion', async () => {
+    const { w, b, backlog, card } = await sealedBoard();
+    const { card: cards, boardList } = tablesOf(database);
+    const stored = await dbGet<{ title: string }>(
+      database,
+      sql`SELECT title FROM ${cards} WHERE id = ${card}`,
+    );
+    // Under the operator key it is sealed again for the server's own key, and opens to what was sent.
+    expect(openText('card', card, 'title', stored?.title ?? '')).toBe(
+      sealedFor('board', b, 'card', card, 'title'),
+    );
+    const list = await dbGet<{ name: string }>(
+      database,
+      sql`SELECT name FROM ${boardList} WHERE id = ${backlog}`,
+    );
+    expect(openText('board_list', backlog, 'name', list?.name ?? '')).toBe(
+      sealedFor('board', b, 'board_list', backlog, 'name'),
+    );
+
+    const [item, comment, label, list2] = [id(), id(), id(), id()];
+    for (const each of [
+      { op: 'card.rename', id: card, title: sealedFor('board', b, 'card', card, 'title') },
+      {
+        op: 'card.describe',
+        id: card,
+        description: sealedFor('board', b, 'card', card, 'description'),
+      },
+      // No description is no content: it is cleared as it always was.
+      { op: 'card.describe', id: card, description: '' },
+      {
+        op: 'item.add',
+        id: item,
+        cardId: card,
+        title: sealedFor('board', b, 'checklist_item', item, 'title'),
+        position: 'a0',
+      },
+      {
+        op: 'item.rename',
+        id: item,
+        title: sealedFor('board', b, 'checklist_item', item, 'title'),
+      },
+      {
+        op: 'comment.add',
+        id: comment,
+        cardId: card,
+        body: sealedFor('board', b, 'comment', comment, 'body'),
+      },
+      { op: 'comment.edit', id: comment, body: sealedFor('board', b, 'comment', comment, 'body') },
+      {
+        op: 'label.create',
+        id: label,
+        boardId: b,
+        name: sealedFor('board', b, 'label', label, 'name'),
+        color: '#dc2626',
+      },
+      {
+        op: 'list.create',
+        id: list2,
+        boardId: b,
+        name: sealedFor('board', b, 'board_list', list2, 'name'),
+        position: 'a1',
+      },
+      { op: 'list.rename', id: list2, name: sealedFor('board', b, 'board_list', list2, 'name') },
+      {
+        op: 'board.update',
+        id: b,
+        name: sealedFor('board', b, 'board', b, 'name'),
+        color: '#2563eb',
+        description: sealedFor('board', b, 'board', b, 'description'),
+      },
+      { op: 'workspace.rename', id: w, name: sealedFor('workspace', w, 'workspace', w, 'name') },
+      { op: 'board.delete', id: b, name: sealedFor('board', b, 'board', b, 'name') },
+      { op: 'workspace.delete', id: w, name: sealedFor('workspace', w, 'workspace', w, 'name') },
+    ])
+      expect(refusal(await run(each)), each.op).toBe('applied');
+  });
+
+  it('refuses plain text, a value sealed for another row, column, table or board, and a board with no first list of its own', async () => {
+    const { b, card } = await sealedBoard();
+    const other = await sealedBoard();
+    for (const title of [
+      'Plain text',
+      sealedFor('board', b, 'card', id(), 'title'),
+      sealedFor('board', b, 'card', card, 'description'),
+      sealedFor('board', b, 'comment', card, 'title'),
+      sealedFor('board', other.b, 'card', card, 'title'),
+      sealedFor('workspace', b, 'card', card, 'title'),
+    ])
+      expect(refusal(await run({ op: 'card.rename', id: card, title })), title).toBe('invalid');
+    // A new card, sealed for the board of another list than the one it goes in.
+    const fresh = id();
+    expect(
+      refusal(
+        await run({
+          op: 'card.create',
+          id: fresh,
+          listId: other.backlog,
+          title: sealedFor('board', b, 'card', fresh, 'title'),
+          position: 'a1',
+        }),
+      ),
+    ).toBe('invalid');
+    // A sealed board that leaves its first list for the server to name in plain text.
+    const bare = id();
+    const parsed = parseOp({
+      opId: crypto.randomUUID(),
+      op: 'board.create',
+      id: bare,
+      workspaceId: other.w,
+      name: sealedFor('board', bare, 'board', bare, 'name'),
+      color: '#16a34a',
+      key: { epoch: 1, record },
+    });
+    expect(parsed.ok && refusal(await applyOp(database, ada, parsed.value, { now: NOW }))).toBe(
+      'invalid',
+    );
+  });
+
+  it('answers stale to a value sealed under an epoch that is no longer the latest', async () => {
+    const { b, card } = await sealedBoard();
+    await dbAll(
+      database,
+      sql`UPDATE ${tablesOf(database).board} SET key_epoch = 2 WHERE id = ${b} RETURNING id`,
+    );
+    expect(
+      refusal(
+        await run({
+          op: 'card.rename',
+          id: card,
+          title: sealedFor('board', b, 'card', card, 'title', 1),
+        }),
+      ),
+    ).toBe('stale');
+    expect(
+      refusal(
+        await run({
+          op: 'card.rename',
+          id: card,
+          title: sealedFor('board', b, 'card', card, 'title', 2),
+        }),
+      ),
+    ).toBe('applied');
+  });
+});
+
+describe(`content written to a board that is not sealed (${leg})`, () => {
+  it('takes text as it always did, and refuses a sealed value nobody could read', async () => {
+    const w = id();
+    const b = id();
+    expect(refusal(await run({ op: 'workspace.create', id: w, name: 'Plain' }))).toBe('applied');
+    expect(
+      refusal(
+        await run({
+          op: 'workspace.rename',
+          id: w,
+          name: sealedFor('workspace', w, 'workspace', w, 'name'),
+        }),
+      ),
+    ).toBe('invalid');
+    expect(
+      refusal(
+        await run({
+          op: 'board.create',
+          id: b,
+          workspaceId: w,
+          name: sealedFor('board', b, 'board', b, 'name'),
+          color: '#16a34a',
+        }),
+      ),
+    ).toBe('invalid');
+    expect(
+      refusal(
+        await run({ op: 'board.create', id: b, workspaceId: w, name: 'Board', color: '#16a34a' }),
+      ),
+    ).toBe('applied');
+  });
+});
+
+describe('the form of sealed content in an operation', () => {
+  it('names only content columns, and takes a sealed value up to what the longest text seals to', () => {
+    for (const args of Object.values(SEALED_ARGS))
+      for (const each of args ?? []) expect(each.column).toMatch(/^(name|title|description|body)$/);
+    const w = id();
+    const value = sealedFor('workspace', w, 'workspace', w, 'name');
+    expect(parseOp({ opId: id(), op: 'workspace.rename', id: w, name: value })).toMatchObject({
+      ok: true,
+    });
+    const long = value.slice(0, -48) + 'Q'.repeat(sealedLimit(100));
+    expect(parseOp({ opId: id(), op: 'workspace.rename', id: w, name: long })).toMatchObject({
+      ok: false,
+    });
+  });
+});

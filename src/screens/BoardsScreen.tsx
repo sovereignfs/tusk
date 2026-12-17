@@ -20,6 +20,7 @@ import { CreateBoardDialog, Tile } from './WorkspaceBoards';
 import { DeleteDialog } from './WorkspaceScreen';
 import { WorkspaceSettings } from './WorkspaceSettings';
 import styles from './BoardsScreen.module.css';
+import { useOpen } from '../boards/content-keys';
 
 const SORT_LABELS: Record<WorkspaceSort, string> = {
   name: 'Title (A–Z)',
@@ -45,17 +46,18 @@ export function BoardsScreen() {
   const [deleting, setDeleting] = useState<WorkspaceRow | null>(null);
   const [now] = useState(() => nowHere());
   const desk = useLocal((db) => deskSummary(db, now), [now]);
+  const open = useOpen();
 
   const read = useCallback(async () => {
     try {
       const reply = await fetch('/api/boards', { cache: 'no-store' });
       if (!reply.ok) return setFailed(true);
-      setIndex((await reply.json()) as BoardsIndex);
+      setIndex(await open((await reply.json()) as BoardsIndex));
       setFailed(false);
     } catch {
       setFailed(true);
     }
-  }, []);
+  }, [open]);
   useEffect(() => {
     void read();
     const again = () => document.visibilityState === 'visible' && void read();

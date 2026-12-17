@@ -12,6 +12,7 @@ import { getKeyRecords, recordsOf } from './key-records';
 import { KEY_RECORD, parseNewKey } from './keys';
 import { tablesOf } from './tables';
 import { ROLES, type Role, type World, reachable, seedWorld } from './testing/roles';
+import { sealedFor } from './testing/sealed';
 import { parseOp } from './validate';
 
 /**
@@ -75,6 +76,7 @@ describe(`a create keeps its creator's record (${leg})`, () => {
     const sealed = crypto.randomUUID();
     const plain = crypto.randomUUID();
     const board = crypto.randomUUID();
+    const backlog = crypto.randomUUID();
     const options = { now: NOW };
     expect(
       await applyOp(
@@ -83,7 +85,7 @@ describe(`a create keeps its creator's record (${leg})`, () => {
         op({
           op: 'workspace.create',
           id: sealed,
-          name: 'Sealed',
+          name: sealedFor('workspace', sealed, 'workspace', sealed, 'name'),
           key: { epoch: 1, record: record('w') },
         }),
         options,
@@ -107,9 +109,11 @@ describe(`a create keeps its creator's record (${leg})`, () => {
           op: 'board.create',
           id: board,
           workspaceId: sealed,
-          name: 'Board',
+          name: sealedFor('board', board, 'board', board, 'name'),
           color: '#16a34a',
           key: { epoch: 1, record: record('b') },
+          backlogId: backlog,
+          backlogName: sealedFor('board', board, 'board_list', backlog, 'name'),
         }),
         options,
       ),
@@ -150,7 +154,7 @@ describe(`a create keeps its creator's record (${leg})`, () => {
         op({
           op: 'workspace.create',
           id: sealed,
-          name: 'Taken',
+          name: sealedFor('workspace', sealed, 'workspace', sealed, 'name'),
           key: { epoch: 1, record: record('x') },
         }),
         options,
