@@ -8,6 +8,7 @@ import { deliverNotices } from '../notifications/deliver';
 import { tick } from '../notifications/job';
 import { serverChannels } from '../notifications/server';
 import { purge } from '../sync/purge';
+import { dropExpiredLinks } from '../workspaces/key-ops';
 import { trimNotices } from '../workspaces/notifications';
 import { JobRunner, realDeps, type JobDefinition, type RunnerDeps } from './runner';
 import { operatorOf } from '../crypto/operator';
@@ -33,6 +34,8 @@ export const jobs: readonly JobDefinition[] = [
     runAtStart: true,
     run: async ({ now }) => {
       await trimNotices(await getDatabase(), now.getTime());
+      // And links to keys that ran out unused (task 20.4 slice (c)): what they wrap is of no use to anyone once they cannot be opened.
+      await dropExpiredLinks(await getDatabase(), now.getTime());
     },
   },
   {

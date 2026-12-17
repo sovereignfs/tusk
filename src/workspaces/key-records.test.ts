@@ -1,14 +1,22 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { accountRoute } from '../access/route';
-import { type TwoAccounts, twoAccounts } from '../access/two-accounts';
+import { type Person, type TwoAccounts, twoAccounts } from '../access/two-accounts';
 import type { Database } from '../db/client';
 import { dbAll, dbGet } from '../db/exec';
 import { testTarget } from '../db/test-support';
 import { openStoreBesideAuth } from '../sync/test-support';
 import { applyOp } from './apply';
 import { boardsVisibleTo } from './can';
-import { getKeyRecords, recordsOf } from './key-records';
+import {
+  getKeyLink,
+  getKeyRecords,
+  grantsFor,
+  linksMadeBy,
+  recordsOf,
+  waitingFor,
+} from './key-records';
+import { dropExpiredLinks, tokenHash } from './key-ops';
 import { KEY_RECORD, parseNewKey } from './keys';
 import { tablesOf } from './tables';
 import { ROLES, type Role, type World, reachable, seedWorld } from './testing/roles';
@@ -211,6 +219,198 @@ describe(`who may call the route (${leg})`, () => {
     const ok = await get(t.request(t.ada, '/api/keys/content'));
     expect(ok.status).toBe(200);
     expect(ok.headers.get('cache-control')).toBe('no-store');
-    expect(await ok.json()).toEqual({ records: [] });
+    expect(await ok.json()).toEqual({ records: [], grants: [], waiting: [], links: [] });
+  });
+
+  it('gives a link only to the one it was made for, before it runs out: anyone else, any other token, no session, is the same 404', async () => {
+    const get = accountRoute(
+      ({ accountId, params }) => getKeyLink(accountId, database, String(params.token ?? ''), NOW),
+      t.deps,
+    );
+    const ask = (who: Person | null, token: string) =>
+      get(t.request(who, `/api/keys/links/${token}`), {
+        params: Promise.resolve({ token }),
+      });
+    // Ada has a workspace, sealed, and Grace is in it: a link to its keys is for her.
+    const w = crypto.randomUUID();
+    const { workspace, workspaceMember, contentLink } = tablesOf(database);
+    await dbAll(
+      database,
+      sql`INSERT INTO ${workspace} (id, name, key_epoch, created_by, created_at, updated_at) VALUES (${w}, 'x', 1, ${t.ada.id}, ${NOW}, ${NOW}) RETURNING id`,
+    );
+    for (const [who, role] of [
+      [t.ada.id, 'owner'],
+      [t.grace.id, 'member'],
+    ] as const)
+      await dbAll(
+        database,
+        sql`INSERT INTO ${workspaceMember} (workspace_id, account_id, role, added_by, created_at) VALUES (${w}, ${who}, ${role}, ${t.ada.id}, ${NOW}) RETURNING account_id`,
+      );
+    const token = 'L'.repeat(43);
+    const stale = 'S'.repeat(43);
+    for (const [each, expires] of [
+      [token, NOW + 1000],
+      [stale, NOW - 1],
+    ] as const)
+      await dbAll(
+        database,
+        sql`INSERT INTO ${contentLink} (token_hash, scope, scope_id, account_id, created_by, epoch, record, expires_at, created_at)
+            VALUES (${tokenHash(each)}, 'workspace', ${w}, ${t.grace.id}, ${t.ada.id}, 1, ${record('link')}, ${expires}, ${NOW}) RETURNING token_hash`,
+      );
+    const mine = await ask(t.grace, token);
+    expect(mine.status).toBe(200);
+    expect(await mine.json()).toEqual({
+      link: { scope: 'workspace', scopeId: w, epoch: 1, record: record('link') },
+    });
+    expect((await ask(null, token)).status).toBe(401);
+    for (const [who, each] of [
+      [t.ada, token],
+      [t.grace, stale],
+      [t.grace, 'N'.repeat(43)],
+      [t.grace, 'not-a-token'],
+    ] as const)
+      expect((await ask(who, each)).status, `${who.email} ${each}`).toBe(404);
+    // The one that ran out is dropped by the hourly job; the open one stays.
+    expect(await dropExpiredLinks(database, NOW)).toBeGreaterThanOrEqual(1);
+    expect((await ask(t.grace, token)).status).toBe(200);
+  });
+});
+
+describe(`keys handed on (${leg})`, () => {
+  it('says who is waiting for a key a holder has, and stops once they have a record, a grant or a link of its epoch', async () => {
+    const world = await seedWorld(database);
+    const { board, contentKey } = tablesOf(database);
+    const b = world.boards.privateBoard;
+    await dbAll(database, sql`UPDATE ${board} SET key_epoch = 1 WHERE id = ${b} RETURNING id`);
+    await dbAll(
+      database,
+      sql`INSERT INTO ${contentKey} (scope, scope_id, account_id, epoch, record, created_at, updated_at)
+          VALUES ('board', ${b}, ${world.accounts.owner}, 1, ${record('o')}, ${NOW}, ${NOW}) RETURNING account_id`,
+    );
+    const waiting = async (who: string) =>
+      (await waitingFor(database, who, NOW))
+        .filter((each) => each.scopeId === b)
+        .map((each) => each.accountId)
+        .sort();
+    // Who can read the private board: its workspace's owners and its members; the plain member and the outsider cannot.
+    const readers = (['coOwner', 'boardMember'] as const)
+      .map((role) => world.accounts[role])
+      .sort();
+    expect(await waiting(world.accounts.owner)).toEqual(readers);
+    // Someone who holds no record of it is told of no one.
+    expect(await waiting(world.accounts.coOwner)).toEqual([]);
+    // Nor may they hand one on: they have nothing to hand, whatever they send.
+    expect(
+      await applyOp(
+        database,
+        world.accounts.coOwner,
+        op({
+          op: 'key.grant',
+          scope: 'board',
+          scopeId: b,
+          accountId: world.accounts.boardMember,
+          epoch: 1,
+          record: record('forged'),
+        }),
+        { now: NOW },
+      ),
+    ).toMatchObject({ status: 'refused', code: 'not_found' });
+
+    const run = (who: string, value: Record<string, unknown>) =>
+      applyOp(database, who, op(value), { now: NOW });
+    expect(
+      await run(world.accounts.owner, {
+        op: 'key.grant',
+        scope: 'board',
+        scopeId: b,
+        accountId: world.accounts.coOwner,
+        epoch: 1,
+        record: record('g'),
+      }),
+    ).toMatchObject({ status: 'applied' });
+    expect(
+      await run(world.accounts.owner, {
+        op: 'key.link',
+        scope: 'board',
+        scopeId: b,
+        accountId: world.accounts.boardMember,
+        token: world.workspace.replace(/-/g, '').padEnd(43, 'K'),
+        epoch: 1,
+        record: record('l'),
+      }),
+    ).toMatchObject({ status: 'applied' });
+    expect(await waiting(world.accounts.owner)).toEqual([]);
+    expect(await grantsFor(database, world.accounts.coOwner)).toEqual([
+      {
+        scope: 'board',
+        scopeId: b,
+        fromAccountId: world.accounts.owner,
+        epoch: 1,
+        record: record('g'),
+      },
+    ]);
+    expect(
+      (await linksMadeBy(database, world.accounts.owner, NOW)).map((each) => each.accountId),
+    ).toEqual([world.accounts.boardMember]);
+    // A grant under an older epoch than the board's is refused as stale; to someone who cannot read it, as not there.
+    expect(
+      await run(world.accounts.owner, {
+        op: 'key.grant',
+        scope: 'board',
+        scopeId: b,
+        accountId: world.accounts.outsider,
+        epoch: 1,
+        record: record('x'),
+      }),
+    ).toMatchObject({ status: 'refused', code: 'not_found' });
+
+    // Keeping one's own record uses up what was waiting, and the person is no longer waiting.
+    expect(
+      await run(world.accounts.coOwner, {
+        op: 'key.keep',
+        scope: 'board',
+        scopeId: b,
+        epoch: 1,
+        record: record('c'),
+      }),
+    ).toMatchObject({ status: 'applied' });
+    expect(await grantsFor(database, world.accounts.coOwner)).toEqual([]);
+    expect(
+      await run(world.accounts.boardMember, {
+        op: 'key.keep',
+        scope: 'board',
+        scopeId: b,
+        epoch: 1,
+        record: record('m'),
+      }),
+    ).toMatchObject({ status: 'applied' });
+    expect(await linksMadeBy(database, world.accounts.owner, NOW)).toEqual([]);
+
+    // A new epoch: everyone without a record of it is waiting again, and a record is never put back to an older epoch.
+    await dbAll(database, sql`UPDATE ${board} SET key_epoch = 2 WHERE id = ${b} RETURNING id`);
+    await dbAll(
+      database,
+      sql`UPDATE ${contentKey} SET epoch = 2 WHERE scope_id = ${b} AND account_id = ${world.accounts.owner} RETURNING account_id`,
+    );
+    expect(await waiting(world.accounts.owner)).toEqual(readers);
+    expect(
+      await run(world.accounts.owner, {
+        op: 'key.keep',
+        scope: 'board',
+        scopeId: b,
+        epoch: 1,
+        record: record('old'),
+      }),
+    ).toMatchObject({ status: 'refused', code: 'stale' });
+    expect(
+      await run(world.accounts.owner, {
+        op: 'key.grant',
+        scope: 'board',
+        scopeId: b,
+        accountId: world.accounts.coOwner,
+        epoch: 1,
+        record: record('g'),
+      }),
+    ).toMatchObject({ status: 'refused', code: 'stale' });
   });
 });

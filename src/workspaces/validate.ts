@@ -10,9 +10,9 @@ import {
 } from '../access/parse';
 import { HEX_COLOR } from '../lists/colors';
 import { isPosition } from '../position';
-import { OPS, type OpName, type OpRequest, WORKSPACE_LIMITS } from './format';
+import { OPS, type OpName, type OpRequest, TOKEN_PATTERN, WORKSPACE_LIMITS } from './format';
 import { isSealedContent } from '../cipher/sealed-form';
-import { parseNewKey } from './keys';
+import { KEY_RECORD, parseNewKey } from './keys';
 
 /**
  * The rules for an operation (DESIGN.md §7.3), **in one module, run in both places**: in the browser before it is sent, so a person is told at once, and
@@ -91,6 +91,10 @@ export const ARGUMENTS: Record<OpName, readonly string[]> = {
   'card.clone': ['id', 'newId'],
   'board.publish': ['id'],
   'board.unpublish': ['id'],
+  'key.keep': ['scope', 'scopeId', 'epoch', 'record'],
+  'key.grant': ['scope', 'scopeId', 'accountId', 'epoch', 'record'],
+  'key.link': ['scope', 'scopeId', 'accountId', 'token', 'epoch', 'record'],
+  'key.unlink': ['scope', 'scopeId', 'accountId'],
 };
 
 /** A comment is text with its line breaks, kept as written; a blank one is not a comment. */
@@ -627,6 +631,37 @@ export function parseOp(value: unknown): Parsed<OpRequest> {
       const id = uuid(value.id);
       if (!id.ok) return no('id: not an id');
       return { ok: true, value: { opId: opId.value, op: kind, id: id.value } };
+    }
+    case 'key.keep':
+    case 'key.grant':
+    case 'key.link':
+    case 'key.unlink': {
+      if (value.scope !== 'workspace' && value.scope !== 'board') return no('scope: not a scope');
+      const scopeId = uuid(value.scopeId);
+      if (!scopeId.ok) return no('scopeId: not an id');
+      const base = { opId: opId.value, scope: value.scope, scopeId: scopeId.value } as const;
+      let accountId = '';
+      if (kind !== 'key.keep') {
+        const parsed = uuid(value.accountId);
+        if (!parsed.ok) return no('accountId: not an id');
+        accountId = parsed.value;
+      }
+      if (kind === 'key.unlink') return { ok: true, value: { ...base, op: kind, accountId } };
+      const epoch = value.epoch;
+      if (typeof epoch !== 'number' || !Number.isInteger(epoch) || epoch < 1 || epoch > 1_000_000)
+        return no('epoch: not an epoch');
+      if (typeof value.record !== 'string' || !KEY_RECORD.test(value.record))
+        return no('record: not a record');
+      const record = value.record;
+      if (kind === 'key.keep') return { ok: true, value: { ...base, op: kind, epoch, record } };
+      if (kind === 'key.grant')
+        return { ok: true, value: { ...base, op: kind, accountId, epoch, record } };
+      if (typeof value.token !== 'string' || !TOKEN_PATTERN.test(value.token))
+        return no('token: not a token');
+      return {
+        ok: true,
+        value: { ...base, op: kind, accountId, token: value.token, epoch, record },
+      };
     }
   }
 }

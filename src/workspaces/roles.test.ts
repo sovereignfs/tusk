@@ -78,6 +78,23 @@ const directory = {
     ),
 };
 const OPTIONS = { now: NOW, directory };
+
+/** A record of a key, as the server sees one: opaque text of its form. */
+const KEY = `rec_${'A'.repeat(40)}`;
+/** Seals a board of the world at epoch 1, every role holding a record of its keys. */
+async function sealBoard(w: World, boardId: string) {
+  const t = tablesOf(database);
+  await dbAll(
+    database,
+    sql`UPDATE ${t.board} SET key_epoch = 1 WHERE id = ${boardId} RETURNING id`,
+  );
+  for (const role of ROLES)
+    await dbAll(
+      database,
+      sql`INSERT INTO ${t.contentKey} (scope, scope_id, account_id, epoch, record, created_at, updated_at)
+          VALUES ('board', ${boardId}, ${w.accounts[role]}, 1, ${KEY}, ${NOW}, ${NOW}) RETURNING account_id`,
+    );
+}
 const id = () => crypto.randomUUID();
 
 /** What each operation is for, and who may do it. `build` makes the request against the world; `may` are the roles that get `applied`, all others `not_found`. */
@@ -484,6 +501,73 @@ const OPERATIONS: Row[] = [
       await dbAll(
         database,
         sql`INSERT INTO ${tablesOf(database).publication} (board_id, token, created_by, created_at) VALUES (${w.boards.publicBoard}, ${'x'.repeat(43)}, ${w.accounts.owner}, ${NOW}) RETURNING board_id`,
+      );
+    },
+  },
+  {
+    // Anyone who can read a sealed board keeps their own record of its keys; no one else does.
+    op: 'key.keep',
+    build: (w) => ({
+      op: 'key.keep',
+      scope: 'board',
+      scopeId: w.boards.privateBoard,
+      epoch: 1,
+      record: KEY,
+    }),
+    may: ['owner', 'coOwner', 'boardMember'],
+    otherwise: 'not_found',
+    prepare: (w) => sealBoard(w, w.boards.privateBoard),
+  },
+  {
+    // A holder who can read it hands its keys to someone else who can: here the workspace's plain member, who reads the public board. Every role holds a
+    // record, so that what decides is who can read it; the member is refused as their own recipient.
+    op: 'key.grant',
+    build: (w) => ({
+      op: 'key.grant',
+      scope: 'board',
+      scopeId: w.boards.publicBoard,
+      accountId: w.accounts.member,
+      epoch: 1,
+      record: KEY,
+    }),
+    may: ['owner', 'coOwner', 'boardOwner', 'boardMember'],
+    otherwise: 'not_found',
+    prepare: (w) => sealBoard(w, w.boards.publicBoard),
+  },
+  {
+    op: 'key.link',
+    build: (w) => ({
+      op: 'key.link',
+      scope: 'board',
+      scopeId: w.boards.publicBoard,
+      accountId: w.accounts.member,
+      // A token of its own in each world: the hash is unique across them.
+      token: w.workspace.replace(/-/g, '').padEnd(43, 'T'),
+      epoch: 1,
+      record: KEY,
+    }),
+    may: ['owner', 'coOwner', 'boardOwner', 'boardMember'],
+    otherwise: 'not_found',
+    prepare: (w) => sealBoard(w, w.boards.publicBoard),
+  },
+  {
+    // A link is withdrawn by whoever made it (here the board's member) and by anyone who administers the board.
+    op: 'key.unlink',
+    build: (w) => ({
+      op: 'key.unlink',
+      scope: 'board',
+      scopeId: w.boards.publicBoard,
+      accountId: w.accounts.member,
+    }),
+    may: ['owner', 'coOwner', 'boardOwner', 'boardMember'],
+    otherwise: 'not_found',
+    prepare: async (w) => {
+      await sealBoard(w, w.boards.publicBoard);
+      await dbAll(
+        database,
+        sql`INSERT INTO ${tablesOf(database).contentLink} (token_hash, scope, scope_id, account_id, created_by, epoch, record, expires_at, created_at)
+            VALUES (${id()}, 'board', ${w.boards.publicBoard}, ${w.accounts.member}, ${w.accounts.boardMember}, 1, ${KEY}, ${NOW + 86_400_000}, ${NOW})
+            RETURNING token_hash`,
       );
     },
   },

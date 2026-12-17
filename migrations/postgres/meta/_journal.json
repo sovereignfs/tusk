@@ -148,6 +148,13 @@
       "when": 1797542801025,
       "tag": "0020_add_content_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797547207209,
+      "tag": "0021_add_content_grants",
+      "breakpoints": true
     }
   ]
 }

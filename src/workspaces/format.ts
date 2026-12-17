@@ -1,5 +1,5 @@
 import type { Details } from './describe';
-import type { NewKey } from './keys';
+import type { KeyScope, NewKey } from './keys';
 
 /**
  * What a device may ask of a workspace, and what it is told (DESIGN.md §7.3): **operations**, sent to `POST /api/ops` one at a time. Each is a closed
@@ -64,6 +64,10 @@ export const OPS = [
   'card.clone',
   'board.publish',
   'board.unpublish',
+  'key.keep',
+  'key.grant',
+  'key.link',
+  'key.unlink',
 ] as const;
 export type OpName = (typeof OPS)[number];
 
@@ -236,7 +240,44 @@ export type Op =
   /** Gives the board an address anyone can open, read-only (DESIGN.md §14.6). Already published: the address it has. */
   | { readonly op: 'board.publish'; readonly id: string }
   /** Takes the address away for good: publishing again makes a different one. */
-  | { readonly op: 'board.unpublish'; readonly id: string };
+  | { readonly op: 'board.unpublish'; readonly id: string }
+  /**
+   * **Keys handed on** (RFC 0001 §3.4, task 20.4 slice (c)). `key.keep` is the caller's own record of a container's keyring, wrapped under their app key:
+   * kept once they have opened what they were given, which goes with it. `key.grant` is the keyring sealed to someone else through core (suite mode), and
+   * `key.link` wrapped under a link's secret for them (standalone), by a holder of it, for someone who can read the container; `key.unlink` withdraws a link.
+   * Every record is opaque to the server. `epoch` is the latest the keyring holds.
+   */
+  | {
+      readonly op: 'key.keep';
+      readonly scope: KeyScope;
+      readonly scopeId: string;
+      readonly epoch: number;
+      readonly record: string;
+    }
+  | {
+      readonly op: 'key.grant';
+      readonly scope: KeyScope;
+      readonly scopeId: string;
+      readonly accountId: string;
+      readonly epoch: number;
+      readonly record: string;
+    }
+  | {
+      readonly op: 'key.link';
+      readonly scope: KeyScope;
+      readonly scopeId: string;
+      readonly accountId: string;
+      /** The link's token, made in the browser beside its secret: kept only as its hash. */
+      readonly token: string;
+      readonly epoch: number;
+      readonly record: string;
+    }
+  | {
+      readonly op: 'key.unlink';
+      readonly scope: KeyScope;
+      readonly scopeId: string;
+      readonly accountId: string;
+    };
 
 export type Visibility = 'public' | 'private';
 

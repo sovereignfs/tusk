@@ -242,3 +242,51 @@ export const notice = app.table(
   },
   (table) => [index('notice_account_idx').on(table.accountId, table.createdAt)],
 );
+
+/**
+ * **A key waiting for a person, sealed to them through core** (RFC 0001 §3.4, task 20.4 slice (c)): in suite mode, a holder's browser seals a container's
+ * keyring to someone who can read it and holds no record yet, with the SDK's `share`, and the server keeps it here until that person's browser opens it and
+ * keeps its own record (`content_key`). One per person and container; `epoch` is the latest the keyring holds. Opaque to the server.
+ */
+export const contentGrant = app.table(
+  'content_grant',
+  {
+    scope: text('scope').notNull(),
+    scopeId: ref('scope_id').notNull(),
+    accountId: ref('account_id').notNull(),
+    fromAccountId: ref('from_account_id').notNull(),
+    epoch: counter('epoch').notNull(),
+    record: text('record').notNull(),
+    createdAt: epochMs('created_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.scope, table.scopeId, table.accountId] }),
+    index('content_grant_account_idx').on(table.accountId),
+    index('content_grant_from_idx').on(table.fromAccountId),
+  ],
+);
+
+/**
+ * **A key in a link, for one person** (RFC 0001 §3.4, task 20.4 slice (c)): standalone, with no core to seal to someone, a container's keyring is wrapped
+ * under a secret that only the link's fragment carries, which no browser sends; the server keeps the wrapped keyring by the hash of the link's token, for the
+ * one account it was made for, until it is used, revoked, or seven days have passed.
+ */
+export const contentLink = app.table(
+  'content_link',
+  {
+    tokenHash: text('token_hash').primaryKey(),
+    scope: text('scope').notNull(),
+    scopeId: ref('scope_id').notNull(),
+    accountId: ref('account_id').notNull(),
+    createdBy: ref('created_by').notNull(),
+    epoch: counter('epoch').notNull(),
+    record: text('record').notNull(),
+    expiresAt: epochMs('expires_at').notNull(),
+    createdAt: epochMs('created_at').notNull(),
+  },
+  (table) => [
+    index('content_link_account_idx').on(table.accountId),
+    index('content_link_created_by_idx').on(table.createdBy),
+    index('content_link_scope_idx').on(table.scopeId),
+  ],
+);

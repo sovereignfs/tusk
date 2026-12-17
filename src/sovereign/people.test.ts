@@ -49,6 +49,8 @@ const GOES = [
   'card_assignee',
   'notice',
   'content_key',
+  'content_grant',
+  'content_link',
 ];
 /** Tables of shared work: their rows stay when the person goes (they name who made them by an id that no longer answers to a name), unless the whole workspace goes. */
 const STAYS = [
@@ -347,6 +349,29 @@ describe(`deleting a person (${leg})`, () => {
         sql`INSERT INTO ${tablesOf(database).contentKey} (scope, scope_id, account_id, epoch, record, created_at, updated_at)
             VALUES (${scope}, ${scopeId}, ${who}, 1, ${`rec_${'A'.repeat(40)}`}, ${NOW}, ${NOW}) RETURNING account_id`,
       );
+    // Keys waiting to be handed on (task 20.4 slice (c)): to Ada and from her, by core and by link, and one of Grace's to someone else, which stays.
+    const someone = crypto.randomUUID();
+    const { contentGrant, contentLink } = tablesOf(database);
+    for (const [to, from, scopeId] of [
+      [ada, grace, w3],
+      [grace, ada, w1],
+      [someone, grace, w3],
+    ] as const)
+      await dbAll(
+        database,
+        sql`INSERT INTO ${contentGrant} (scope, scope_id, account_id, from_account_id, epoch, record, created_at)
+            VALUES ('workspace', ${scopeId}, ${to}, ${from}, 1, ${`rec_${'A'.repeat(40)}`}, ${NOW}) RETURNING account_id`,
+      );
+    for (const [to, by, scopeId] of [
+      [ada, grace, w3],
+      [grace, ada, w1],
+      [someone, grace, w3],
+    ] as const)
+      await dbAll(
+        database,
+        sql`INSERT INTO ${contentLink} (token_hash, scope, scope_id, account_id, created_by, epoch, record, expires_at, created_at)
+            VALUES (${crypto.randomUUID()}, 'workspace', ${scopeId}, ${to}, ${by}, 1, ${`rec_${'A'.repeat(40)}`}, ${NOW + 1}, ${NOW}) RETURNING token_hash`,
+      );
     const before = {
       graceDesk: await count('desk_list', `owner_id = '${grace}'`),
       graceCredential: await count('credential', `account_id = '${grace}'`),
@@ -394,6 +419,8 @@ describe(`deleting a person (${leg})`, () => {
       ['content_key', `account_id = '${ada}'`],
       // W2 was Ada's alone, and went with her: so did every record of its keys.
       ['content_key', `scope_id = '${w2}'`],
+      ['content_grant', `account_id = '${ada}' OR from_account_id = '${ada}'`],
+      ['content_link', `account_id = '${ada}' OR created_by = '${ada}'`],
     ] as const)
       expect(await count(table, where), table).toBe(0);
     for (const [table, where] of [
@@ -449,6 +476,8 @@ describe(`deleting a person (${leg})`, () => {
     expect(await count('push_subscription', `account_id = '${grace}'`)).toBe(1);
     expect(await count('reminder_slot', `account_id = '${grace}'`)).toBe(1);
     expect(await count('content_key', `account_id = '${grace}'`)).toBe(2);
+    expect(await count('content_grant', `from_account_id = '${grace}'`)).toBe(1);
+    expect(await count('content_link', `created_by = '${grace}'`)).toBe(1);
     expect(await authCount('users', `id = '${grace}'`)).toBe(1);
     expect(await authCount('sessions', `user_id = '${grace}'`)).toBeGreaterThan(0);
   });

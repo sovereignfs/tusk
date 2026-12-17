@@ -164,6 +164,18 @@ assigned a card"), which also mends the line for a notice with no subject, once 
 description, checklist, comments, labels and history are sealed for its old row and board; the browser has to seal them anew for where they go, with the
 destination's labels to match against.
 
+**Slice (c), decided with the owner (2026-12-17):** in suite mode **any holder's browser hands keys on in the background**, to whoever can read a
+container and has none; standalone, adding someone gives the adder **a link that works once, for that person, for seven days**. Built in three parts: the
+server (c1), the handover through core (c2), the links (c3).
+
+**Slice (c), part 1, done as:** two tables, migration `0021_add_content_grants`: `content_grant` (a keyring sealed to someone through core, by a holder,
+until they keep their own record of it) and `content_link` (a keyring wrapped under a link's secret, kept by the hash of its token, for one account, seven
+days). Four operations through `POST /api/ops` (`key-ops.ts`), each with its permission in the statement and its row in the role matrix: `key.keep` (your
+own record of what you can read, never put back to an older epoch, which uses up what was waiting), `key.grant` and `key.link` (from a holder who can read
+it, to someone else who can, under its current epoch), `key.unlink` (by whoever made it, or who administers the container). `GET /api/keys/content` also
+gives the keys waiting for you, who is waiting for a key you hold, and the links you made; `GET /api/keys/links/<token>` a link, to the one it was made for.
+Waiting keys go with their container and with the person on either end, and expired links with the hourly trim.
+
 #### 📋 20.5 — Publishing, export, import and backup
 
 **Goal:** the features that read content on the server do it in the browser.

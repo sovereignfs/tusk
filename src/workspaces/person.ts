@@ -151,6 +151,16 @@ export async function leaveAllWorkspaces(
     database,
     sql`DELETE FROM ${t.contentKey} WHERE account_id = ${accountId} RETURNING 1 AS one`,
   );
+  // Keys waiting for them, and those they handed on and that are still waiting: a grant is signed by its sharer, whose keys go with them, and a link
+  // is theirs to have made.
+  await dbAll(
+    database,
+    sql`DELETE FROM ${t.contentGrant} WHERE account_id = ${accountId} OR from_account_id = ${accountId} RETURNING 1 AS one`,
+  );
+  await dbAll(
+    database,
+    sql`DELETE FROM ${t.contentLink} WHERE account_id = ${accountId} OR created_by = ${accountId} RETURNING 1 AS one`,
+  );
   // What they were told, and what was told about them: nothing of a person is left in another's Inbox once they are gone.
   await dbAll(
     database,

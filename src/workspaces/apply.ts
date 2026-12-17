@@ -32,6 +32,7 @@ import { open, openText, seal, sealText } from './content';
 import type { KeyScope } from './keys';
 import { isSealedContent } from '../cipher/sealed-form';
 import { contentRefusal } from './content-check';
+import { applyKeyOp } from './key-ops';
 import { tablesOf } from './tables';
 
 /**
@@ -1123,6 +1124,14 @@ async function run(
       );
       return { publication: { boardId: request.id, token }, version };
     }
+    case 'key.keep':
+    case 'key.grant':
+    case 'key.link':
+    case 'key.unlink': {
+      const out = await applyKeyOp(tx, accountId, request, now);
+      if (typeof out === 'string') throw new Refused(out);
+      return out;
+    }
     case 'workspace.rename': {
       // The permission is in the statement: only an owner's workspace is a row it can reach.
       const changed = await dbAll<{ createdAt: number | string }>(
@@ -1372,13 +1381,15 @@ export async function deleteWorkspace(tx: Database, workspaceId: string): Promis
   // Set-based: a workspace can hold 500 boards, and a statement for each would be thousands.
   const inBoards = sql`board_id IN (SELECT id FROM ${t.board} WHERE workspace_id = ${workspaceId})`;
   // Every holder's record of its keys and its boards' keys (RFC 0001 §3.3), while the boards are still there to name them.
-  await dbAll(
-    tx,
-    sql`DELETE FROM ${t.contentKey}
-        WHERE (scope = 'workspace' AND scope_id = ${workspaceId})
-           OR (scope = 'board' AND scope_id IN (SELECT id FROM ${t.board} WHERE workspace_id = ${workspaceId}))
-        RETURNING 1 AS one`,
-  );
+  // So do the keys waiting to be handed on, to anyone, by core or by link (task 20.4 slice (c)).
+  for (const table of [t.contentKey, t.contentGrant, t.contentLink])
+    await dbAll(
+      tx,
+      sql`DELETE FROM ${table}
+          WHERE (scope = 'workspace' AND scope_id = ${workspaceId})
+             OR (scope = 'board' AND scope_id IN (SELECT id FROM ${t.board} WHERE workspace_id = ${workspaceId}))
+          RETURNING 1 AS one`,
+    );
   for (const table of BOARD_TABLES)
     await dbAll(tx, sql`DELETE FROM ${tablesOf(tx)[table]} WHERE ${inBoards} RETURNING 1 AS one`);
   await dbAll(
@@ -1419,9 +1430,10 @@ async function deleteBoard(tx: Database, boardId: string): Promise<void> {
   for (const table of BOARD_TABLES)
     await dbAll(tx, sql`DELETE FROM ${t[table]} WHERE board_id = ${boardId} RETURNING 1 AS one`);
   await dbAll(tx, sql`DELETE FROM ${t.notice} WHERE board_id = ${boardId} RETURNING 1 AS one`);
-  await dbAll(
-    tx,
-    sql`DELETE FROM ${t.contentKey} WHERE scope = 'board' AND scope_id = ${boardId} RETURNING 1 AS one`,
-  );
+  for (const table of [t.contentKey, t.contentGrant, t.contentLink])
+    await dbAll(
+      tx,
+      sql`DELETE FROM ${table} WHERE scope = 'board' AND scope_id = ${boardId} RETURNING 1 AS one`,
+    );
   await dbAll(tx, sql`DELETE FROM ${t.board} WHERE id = ${boardId} RETURNING 1 AS one`);
 }

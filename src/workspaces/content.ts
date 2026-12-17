@@ -58,6 +58,8 @@ export const STRUCTURAL_TEXT_COLUMNS: Readonly<Record<string, readonly string[]>
   publication: ['board_id', 'token', 'created_by'],
   // A holder's keyring, wrapped in their browser under their app key: sealed already, and nothing the server can open (RFC 0001 §3.3).
   content_key: ['scope', 'scope_id', 'account_id', 'record'],
+  content_grant: ['scope', 'scope_id', 'account_id', 'from_account_id', 'record'],
+  content_link: ['token_hash', 'scope', 'scope_id', 'account_id', 'created_by', 'record'],
   notice: ['id', 'account_id', 'kind', 'actor_id', 'workspace_id', 'board_id', 'card_id'],
 };
 

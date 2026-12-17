@@ -63,6 +63,10 @@ describe('an operation', () => {
       'card.clone',
       'board.publish',
       'board.unpublish',
+      'key.keep',
+      'key.grant',
+      'key.link',
+      'key.unlink',
     ]);
   });
 
@@ -355,6 +359,31 @@ describe('an operation', () => {
       { op: 'board.publish', id: a, token: 'chosen' },
     ])
       expect(parseOp({ opId: ID(), ...bad }).ok, JSON.stringify(bad)).toBe(false);
+  });
+
+  it('takes a key handed on in its form, and refuses another scope, epoch, record or token', () => {
+    const record = `rec_${'A'.repeat(40)}`;
+    const base = { opId: ID(), scope: 'board', scopeId: ID() };
+    for (const request of [
+      { ...base, op: 'key.keep', epoch: 1, record },
+      { ...base, op: 'key.grant', accountId: ID(), epoch: 2, record },
+      { ...base, op: 'key.link', accountId: ID(), token: 'T'.repeat(43), epoch: 1, record },
+      { ...base, op: 'key.unlink', accountId: ID() },
+    ]) {
+      const parsed = parseOp(JSON.parse(JSON.stringify(request)));
+      expect(parsed, request.op).toEqual({ ok: true, value: request });
+    }
+    for (const bad of [
+      { ...base, op: 'key.keep', scope: 'card', epoch: 1, record },
+      { ...base, op: 'key.keep', epoch: 0, record },
+      { ...base, op: 'key.keep', epoch: 1.5, record },
+      { ...base, op: 'key.keep', epoch: 1, record: 'short' },
+      { ...base, op: 'key.keep', epoch: 1, record, accountId: ID() },
+      { ...base, op: 'key.grant', epoch: 1, record },
+      { ...base, op: 'key.link', accountId: ID(), token: 'short', epoch: 1, record },
+      { ...base, op: 'key.unlink', accountId: 'not an id' },
+    ])
+      expect(parseOp(bad).ok, JSON.stringify(bad)).toBe(false);
   });
 
   it('refuses a colour that is not #rrggbb, a position that is not one, a blank name and a key it does not take', () => {
