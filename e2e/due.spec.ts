@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { deskOnServer } from './desk';
 import { EMAIL, PASSWORD, ensureAccount, trySignIn } from './helpers';
 
 /**
@@ -272,9 +273,20 @@ test('a Desk card gets an end after its time, shows the span, refuses one that i
   await page.getByLabel('Time', { exact: true }).fill('11:30');
   await expect(page.getByLabel('Until')).toHaveValue('');
   await page.getByLabel('Time', { exact: true }).fill('09:30');
-  await page.getByLabel('Until').fill('10:45');
+  // The end is checked against the start the card has, which is written a moment after it is typed (every Desk write is sealed first): an end typed in
+  // the same instant is checked against 11:30 and refused, as it should be. A person is not that fast; the test tries until the field takes it.
+  await expect(async () => {
+    await page.getByLabel('Until').fill('10:45');
+    await expect(page.getByLabel('Until')).toHaveValue('10:45', { timeout: 500 });
+  }).toPass();
   await page.keyboard.press('Escape');
 
+  // Written before the page goes: every Desk write is sealed first, and a reload straight after an edit can beat it to the device. Waited for on the
+  // server, which has it once the device has.
+  const cardId = new URL(page.url()).searchParams.get('card');
+  await expect
+    .poll(async () => (await deskOnServer(page)).find((row) => row.id === cardId)?.fields.dueEnd)
+    .toMatchObject({ v: '10:45' });
   await page.reload();
   await expect(
     page

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { sendAsDevice } from './desk';
 import { EMAIL, PASSWORD, ensureAccount, trySignIn } from './helpers';
 
 /**
@@ -22,7 +23,6 @@ const row = (page: Page, title: string) =>
 
 test('ctrl-click chooses cards, a click then chooses and opens nothing, and the bar completes, moves and deletes them', async ({
   page,
-  baseURL,
 }) => {
   await ensureAccount(page);
   await trySignIn(page, EMAIL, PASSWORD);
@@ -34,7 +34,6 @@ test('ctrl-click chooses cards, a click then chooses and opens nothing, and the 
   ).toBeVisible();
   // It is Friday 6 November in Berlin.
   await page.clock.setFixedTime(new Date('2026-11-06T09:00:00+01:00'));
-  const origin = new URL(baseURL ?? 'http://localhost').origin;
   const [nameA, nameB] = [unique('Here'), unique('There')];
   const [listA, listB, seriesId] = [1, 2, 3].map(() => crypto.randomUUID()) as [
     string,
@@ -49,41 +48,34 @@ test('ctrl-click chooses cards, a click then chooses and opens nothing, and the 
     position,
     fields: { title: { v: title }, ...extra },
   });
-  const sent = await page.request.post('/api/sync', {
-    headers: { origin },
-    data: {
-      protocol: 2,
-      cursor: 0,
-      mutations: [
+  const sent = await sendAsDevice(page, [
+    {
+      mutationId: crypto.randomUUID(),
+      changes: [
+        { table: 'desk_list', id: listA, position: 'a0', fields: { title: { v: nameA } } },
+        { table: 'desk_list', id: listB, position: 'a1', fields: { title: { v: nameB } } },
         {
-          mutationId: crypto.randomUUID(),
-          changes: [
-            { table: 'desk_list', id: listA, position: 'a0', fields: { title: { v: nameA } } },
-            { table: 'desk_list', id: listB, position: 'a1', fields: { title: { v: nameB } } },
-            {
-              table: 'desk_series',
-              id: seriesId,
-              listId: listA,
-              fields: { rule: { v: 'FREQ=DAILY' }, anchor: { v: '2026-11-06' } },
-            },
-            card('a', 'a0'),
-            card('b', 'a1'),
-            // Due tomorrow, so that nothing is pinned to the top for being due today.
-            card('c', 'a2', { dueDate: { v: '2026-11-07' }, seriesId: { v: seriesId } }),
-            card('d', 'a3'),
-            {
-              table: 'desk_check',
-              id: crypto.randomUUID(),
-              cardId: cardIds.a,
-              position: 'a0',
-              fields: { title: { v: 'an item' } },
-            },
-          ],
+          table: 'desk_series',
+          id: seriesId,
+          listId: listA,
+          fields: { rule: { v: 'FREQ=DAILY' }, anchor: { v: '2026-11-06' } },
+        },
+        card('a', 'a0'),
+        card('b', 'a1'),
+        // Due tomorrow, so that nothing is pinned to the top for being due today.
+        card('c', 'a2', { dueDate: { v: '2026-11-07' }, seriesId: { v: seriesId } }),
+        card('d', 'a3'),
+        {
+          table: 'desk_check',
+          id: crypto.randomUUID(),
+          cardId: cardIds.a,
+          position: 'a0',
+          fields: { title: { v: 'an item' } },
         },
       ],
     },
-  });
-  expect(sent.status()).toBe(200);
+  ]);
+  expect(sent.results.filter((each) => each.status !== 'applied')).toEqual([]);
   await page.reload();
   const sidebar = page.getByRole('navigation', { name: 'Lists' });
   await sidebar.getByRole('link', { name: new RegExp(`^${nameA}`) }).click();

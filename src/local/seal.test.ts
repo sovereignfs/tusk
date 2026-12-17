@@ -47,6 +47,52 @@ const titleOf = (row: { fields: Record<string, unknown> } | undefined) =>
   (row?.fields.title as { v?: unknown } | undefined)?.v;
 
 describe(`a Desk sealed to a key of its own (${leg})`, () => {
+  it('writes and sends commits in the order they were made, however long each takes to seal', async () => {
+    const owner = account();
+    const key = await testKeys(owner);
+    const a = await device(owner, key);
+    const home = list({ title: 'Home' });
+    const dentist = card(home.id, {
+      fields: {
+        title: { v: 'Dentist' },
+        dueDate: { v: '2026-12-24' },
+        dueTime: { v: '09:30' },
+        dueEnd: { v: '10:00' },
+      },
+    });
+    await a.client.commit(mutation(home, dentist));
+    // A person clears a field and then sets it at once (a screen does not wait for a commit), and the first takes longer to seal than the second.
+    const cipher = cipherOf(a.client.db) as DeskCipher;
+    const seal = cipher.seal.bind(cipher);
+    let slow = true;
+    cipher.seal = async (...args) => {
+      if (slow) {
+        slow = false;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return seal(...args);
+    };
+    const cleared = a.client.commit(
+      mutation({ table: 'desk_card', id: dentist.id, fields: { dueEnd: { v: null } } }),
+    );
+    const set = a.client.commit(
+      mutation({
+        table: 'desk_card',
+        id: dentist.id,
+        fields: { dueDate: { v: '2026-12-24' }, dueTime: { v: '09:30' }, dueEnd: { v: '10:45' } },
+      }),
+    );
+    await Promise.all([cleared, set]);
+    await a.client.sync();
+
+    const fresh = await device(owner, key);
+    await settleAll([fresh]);
+    for (const d of [a, fresh]) {
+      const row = await d.client.read((db) => getRow(db, 'desk_card', dentist.id));
+      expect(row?.fields.dueEnd).toMatchObject({ v: '10:45' });
+    }
+  });
+
   it('leaves nothing of what was written on the server, in any table, after a whole journey', async () => {
     const owner = account();
     const key = await testKeys(owner);

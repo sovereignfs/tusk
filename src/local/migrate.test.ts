@@ -223,6 +223,38 @@ describe(`moving a Desk to a key of its own (${leg})`, () => {
     expect(JSON.stringify(await snapshot(database, owner))).not.toContain('Edited offline');
   });
 
+  it('seals a new list that was made in the clear before the device had its cipher, rather than holding it back for good', async () => {
+    const owner = account();
+    const key = await testKeys(owner);
+    const { a } = await plainDesk(owner);
+    await keepDeskKey(database, owner, key.wrapped, 1);
+    expect(await move(owner, a, key)).toBe('done');
+    const late = await devices.device(owner);
+    await settleAll([a, late]);
+    // A screen that committed a moment before the cipher was handed to the client: the list is in the working copy, with no key, and in the outbox.
+    const listId = crypto.randomUUID();
+    await late.client.commit(
+      mutation({
+        table: 'desk_list',
+        id: listId,
+        position: 'zz',
+        fields: { title: { v: 'First, in the clear' } },
+      }),
+    );
+    expect(await late.client.hasPlainWaiting()).toBe(true);
+
+    late.client.setCipher(new DeskCipher(key.deskKey));
+    await late.client.sync({ pullOnly: true });
+    expect(await late.client.resealOutbox()).toBe(1);
+    await settleAll([a, late], 4);
+    expect(await late.client.hasPlainWaiting()).toBe(false);
+    expect(await plainRemaining(database, owner)).toBe(0);
+    expect(titleOf(await a.client.read((db) => getRow(db, 'desk_list', listId)))).toBe(
+      'First, in the clear',
+    );
+    expect(JSON.stringify(await snapshot(database, owner))).not.toContain('First, in the clear');
+  });
+
   it('is safe when two devices both move the Desk: one key to a list, everything readable, nothing in the clear', async () => {
     const owner = account();
     const key = await testKeys(owner);

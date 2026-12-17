@@ -83,7 +83,20 @@ export class SyncClient {
    * Applies a mutation to the working copy and queues it, as one write. It is checked first with the rules the server will use, so that a mutation
    * that would be refused is a bug found here and never queued. Resolves when the change is in the working copy, which is when a screen can show it.
    */
-  async commit(mutation: unknown): Promise<void> {
+  private committing: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Writes a mutation to the working copy and the outbox. **One at a time, in the order they were made:** sealing is asynchronous and takes longer for some
+   * mutations than others, and a screen does not wait for one commit before the next, so without this a later edit could be written before an earlier one
+   * and be undone by it.
+   */
+  commit(mutation: unknown): Promise<void> {
+    const run = this.committing.then(() => this.commitNow(mutation));
+    this.committing = run.catch(() => undefined);
+    return run;
+  }
+
+  private async commitNow(mutation: unknown): Promise<void> {
     const parsed = parseMutation(mutation);
     if (!parsed.ok) throw new InvalidMutation(parsed.reason);
     // A Desk with a key of its own is sealed on its way in (DESIGN.md §9.2): what is written to the working copy and queued is what the server will hold,
@@ -122,7 +135,9 @@ export class SyncClient {
       if (!hasPlainContent(entry.mutation)) continue;
       let parts: Mutation[];
       try {
-        parts = await cipher.seal(db, entry.mutation);
+        // `adopt`: a list made in the clear here is in the working copy with no key, and is given one now, as the move does (`migrate.ts`); without it
+        // the list could never be sealed, and would be held back for good.
+        parts = await cipher.seal(db, entry.mutation, { adopt: true });
       } catch {
         // A list this device has not heard the key of yet: it stays as it is, and is not sent.
         continue;

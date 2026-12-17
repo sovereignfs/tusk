@@ -6,6 +6,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -214,7 +215,9 @@ export function KeyProvider({ accountId, children }: { accountId: string; childr
     () => (deskKey ? new DeskCipher(deskKey, server?.age ? legacy : undefined) : undefined),
     [deskKey, legacy, server?.age],
   );
-  useEffect(() => {
+  // A layout effect, so that the client has the cipher before any screen's own effect sees the Desk unlocked and commits: React runs a child's effects
+  // before its parent's, and a screen that committed first would write in the clear.
+  useLayoutEffect(() => {
     client.setCipher(cipher);
   }, [cipher, client]);
 

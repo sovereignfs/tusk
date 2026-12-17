@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { sendAsDevice } from './desk';
 import { EMAIL, PASSWORD, ensureAccount, trySignIn } from './helpers';
 
 /**
@@ -23,62 +24,50 @@ async function signedIn(page: Page) {
 
 test('ticking a card that repeats makes one next, due after today, with its checklist unticked, and it survives a reload', async ({
   page,
-  baseURL,
 }) => {
   await signedIn(page);
   // It is Friday 6 November in Berlin.
   await page.clock.setFixedTime(new Date('2026-11-06T09:00:00+01:00'));
-  const origin = new URL(baseURL ?? 'http://localhost').origin;
   const name = unique('Repeats');
   const [listId, cardId, seriesId] = [
     crypto.randomUUID(),
     crypto.randomUUID(),
     crypto.randomUUID(),
   ];
-  const sent = await page.request.post('/api/sync', {
-    headers: { origin },
-    data: {
-      protocol: 2,
-      cursor: 0,
-      mutations: [
+  const sent = await sendAsDevice(page, [
+    {
+      mutationId: crypto.randomUUID(),
+      changes: [
+        { table: 'desk_list', id: listId, position: 'a0', fields: { title: { v: name } } },
         {
-          mutationId: crypto.randomUUID(),
-          changes: [
-            { table: 'desk_list', id: listId, position: 'a0', fields: { title: { v: name } } },
-            {
-              table: 'desk_series',
-              id: seriesId,
-              listId,
-              fields: { rule: { v: 'FREQ=DAILY' }, anchor: { v: '2026-10-30' } },
-            },
-            {
-              table: 'desk_card',
-              id: cardId,
-              listId,
-              position: 'a0',
-              fields: {
-                title: { v: 'Water the plants' },
-                description: { v: 'The ones by the window' },
-                dueDate: { v: '2026-10-30' },
-                seriesId: { v: seriesId },
-              },
-            },
-            {
-              table: 'desk_check',
-              id: crypto.randomUUID(),
-              cardId,
-              position: 'a0',
-              fields: { title: { v: 'Fill the can' } },
-            },
-          ],
+          table: 'desk_series',
+          id: seriesId,
+          listId,
+          fields: { rule: { v: 'FREQ=DAILY' }, anchor: { v: '2026-10-30' } },
+        },
+        {
+          table: 'desk_card',
+          id: cardId,
+          listId,
+          position: 'a0',
+          fields: {
+            title: { v: 'Water the plants' },
+            description: { v: 'The ones by the window' },
+            dueDate: { v: '2026-10-30' },
+            seriesId: { v: seriesId },
+          },
+        },
+        {
+          table: 'desk_check',
+          id: crypto.randomUUID(),
+          cardId,
+          position: 'a0',
+          fields: { title: { v: 'Fill the can' } },
         },
       ],
     },
-  });
-  expect(sent.status()).toBe(200);
-  expect(((await sent.json()) as { results: { status: string }[] }).results[0]?.status).toBe(
-    'applied',
-  );
+  ]);
+  expect(sent.results.filter((each) => each.status !== 'applied')).toEqual([]);
 
   // This device hears of it on its next sync.
   await page.reload();
@@ -216,51 +205,42 @@ test('the repeat picker sets a preset from the keyboard, a custom rule, keeps we
 
 test('editing a card that repeats: a rename and a new date apply from there on with no new row, done cards are left alone, and clearing the date ends it', async ({
   page,
-  baseURL,
 }) => {
   await signedIn(page);
   // It is Friday 6 November in Berlin.
   await page.clock.setFixedTime(new Date('2026-11-06T09:00:00+01:00'));
-  const origin = new URL(baseURL ?? 'http://localhost').origin;
   const name = unique('Edits');
   const [listId, cardId, seriesId] = [
     crypto.randomUUID(),
     crypto.randomUUID(),
     crypto.randomUUID(),
   ];
-  const sent = await page.request.post('/api/sync', {
-    headers: { origin },
-    data: {
-      protocol: 2,
-      cursor: 0,
-      mutations: [
+  const sent = await sendAsDevice(page, [
+    {
+      mutationId: crypto.randomUUID(),
+      changes: [
+        { table: 'desk_list', id: listId, position: 'a0', fields: { title: { v: name } } },
         {
-          mutationId: crypto.randomUUID(),
-          changes: [
-            { table: 'desk_list', id: listId, position: 'a0', fields: { title: { v: name } } },
-            {
-              table: 'desk_series',
-              id: seriesId,
-              listId,
-              fields: { rule: { v: 'FREQ=WEEKLY;BYDAY=FR' }, anchor: { v: '2026-11-06' } },
-            },
-            {
-              table: 'desk_card',
-              id: cardId,
-              listId,
-              position: 'a0',
-              fields: {
-                title: { v: 'Water the plants' },
-                dueDate: { v: '2026-11-06' },
-                seriesId: { v: seriesId },
-              },
-            },
-          ],
+          table: 'desk_series',
+          id: seriesId,
+          listId,
+          fields: { rule: { v: 'FREQ=WEEKLY;BYDAY=FR' }, anchor: { v: '2026-11-06' } },
+        },
+        {
+          table: 'desk_card',
+          id: cardId,
+          listId,
+          position: 'a0',
+          fields: {
+            title: { v: 'Water the plants' },
+            dueDate: { v: '2026-11-06' },
+            seriesId: { v: seriesId },
+          },
         },
       ],
     },
-  });
-  expect(sent.status()).toBe(200);
+  ]);
+  expect(sent.results.filter((each) => each.status !== 'applied')).toEqual([]);
   await page.reload();
   await page
     .getByRole('navigation', { name: 'Lists' })
@@ -306,12 +286,10 @@ test('editing a card that repeats: a rename and a new date apply from there on w
 
 test('reopening takes away an untouched next, a changed next stays and the reopened card leaves, Undo of a delete keeps repeating, and a move takes the series along', async ({
   page,
-  baseURL,
 }) => {
   await signedIn(page);
   // It is Friday 6 November in Berlin.
   await page.clock.setFixedTime(new Date('2026-11-06T09:00:00+01:00'));
-  const origin = new URL(baseURL ?? 'http://localhost').origin;
   const [nameA, nameB] = [unique('Here'), unique('There')];
   const [listA, listB, cardId, seriesId] = [1, 2, 3, 4].map(() => crypto.randomUUID()) as [
     string,
@@ -319,47 +297,40 @@ test('reopening takes away an untouched next, a changed next stays and the reope
     string,
     string,
   ];
-  const sent = await page.request.post('/api/sync', {
-    headers: { origin },
-    data: {
-      protocol: 2,
-      cursor: 0,
-      mutations: [
+  const sent = await sendAsDevice(page, [
+    {
+      mutationId: crypto.randomUUID(),
+      changes: [
+        { table: 'desk_list', id: listA, position: 'a0', fields: { title: { v: nameA } } },
+        { table: 'desk_list', id: listB, position: 'a1', fields: { title: { v: nameB } } },
         {
-          mutationId: crypto.randomUUID(),
-          changes: [
-            { table: 'desk_list', id: listA, position: 'a0', fields: { title: { v: nameA } } },
-            { table: 'desk_list', id: listB, position: 'a1', fields: { title: { v: nameB } } },
-            {
-              table: 'desk_series',
-              id: seriesId,
-              listId: listA,
-              fields: { rule: { v: 'FREQ=DAILY' }, anchor: { v: '2026-11-06' } },
-            },
-            {
-              table: 'desk_card',
-              id: cardId,
-              listId: listA,
-              position: 'a0',
-              fields: {
-                title: { v: 'Water' },
-                dueDate: { v: '2026-11-06' },
-                seriesId: { v: seriesId },
-              },
-            },
-            {
-              table: 'desk_check',
-              id: crypto.randomUUID(),
-              cardId,
-              position: 'a0',
-              fields: { title: { v: 'Fill the can' } },
-            },
-          ],
+          table: 'desk_series',
+          id: seriesId,
+          listId: listA,
+          fields: { rule: { v: 'FREQ=DAILY' }, anchor: { v: '2026-11-06' } },
+        },
+        {
+          table: 'desk_card',
+          id: cardId,
+          listId: listA,
+          position: 'a0',
+          fields: {
+            title: { v: 'Water' },
+            dueDate: { v: '2026-11-06' },
+            seriesId: { v: seriesId },
+          },
+        },
+        {
+          table: 'desk_check',
+          id: crypto.randomUUID(),
+          cardId,
+          position: 'a0',
+          fields: { title: { v: 'Fill the can' } },
         },
       ],
     },
-  });
-  expect(sent.status()).toBe(200);
+  ]);
+  expect(sent.results.filter((each) => each.status !== 'applied')).toEqual([]);
   await page.reload();
   const sidebar = page.getByRole('navigation', { name: 'Lists' });
   await sidebar.getByRole('link', { name: new RegExp(`^${nameA}`) }).click();
