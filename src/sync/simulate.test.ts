@@ -31,7 +31,7 @@ import type { LocalRow } from '../local/rows';
 import { byPosition } from '../local/rows';
 import { getRow, occurrencesOf, outboxSize } from '../local/store';
 import { addDays } from '../time';
-import { createIdentity } from '../cipher/identity';
+import { testKeys } from '../cipher/test-keys';
 import { cipherOf, DeskCipher } from '../local/seal';
 import { allDeskRows } from '../local/store';
 import { type Device, type Harness, everything, harness, settleAll } from './sim-support';
@@ -353,10 +353,10 @@ export async function simulate(seed: number, options: { sealed?: boolean } = {})
   const count = 2 + r.next(3);
   const all: Device[] = [];
   // With a key of its own (DESIGN.md §9): every device has the same one, the server takes no plain content, and what they end with is compared sealed.
-  const key = options.sealed ? await createIdentity() : undefined;
+  const key = options.sealed ? await testKeys(owner) : undefined;
   for (let i = 0; i < count; i++) {
     const d = await devices.device(owner, key ? { plain: 'refuse' } : {});
-    if (key) d.client.setCipher(new DeskCipher(key.identity, key.recipient));
+    if (key) d.client.setCipher(new DeskCipher(key.deskKey));
     all.push(d);
   }
   const refusals: string[] = [];

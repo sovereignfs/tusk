@@ -1,64 +1,70 @@
 'use client';
 
-import * as age from 'age-encryption';
 import {
   type ReactNode,
   createContext,
   useCallback,
-  useRef,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
+import { useAppKey } from '../appkey/keys';
+import { newDeskKey, openDeskKey } from '../cipher/desk-key';
 import { parseIdentity } from '../cipher/identity';
-import { forgetKey, keepIdentity, loadIdentity } from '../cipher/vault';
+import {
+  forgetLegacyIdentity,
+  keepDeskKey,
+  loadDeskKey,
+  loadLegacyIdentity,
+} from '../cipher/vault';
 import { type Progress, moveToKey } from '../local/migrate';
 import { DeskCipher, cipherOf } from '../local/seal';
 import { useSync } from '../sync/react';
 
 /**
- * Whether the Desk has a key of the person's own, and whether this device has it (DESIGN.md §9.1, §9.2). **`plain`**: no key, nothing is asked. **`offer`**:
- * no key, and the person has not yet been asked. **`locked`**: a key was set up, and this device does not have it, so **the Desk shows nothing** and asks;
- * boards and the Inbox are not the Desk's and show as they do. **`unlocked`**: this device has it, in the form the platform stores (`src/cipher/vault.ts`).
+ * The Desk's keys on this device (DESIGN.md §9, RFC 0001 §3.2, §7). **Every Desk is sealed under the person's Desk key,** which the server keeps wrapped under
+ * their app key and this device keeps, as a key that cannot be read back, until sign-out (`src/cipher/vault.ts`), so that the Desk opens offline.
  *
- * The server's word is read when online and kept on the device, so that an offline start knows the same; the key itself is only ever in the vault. A key whose
- * public part is not the one the server has is not believed: it is the same as having none.
+ * - **`plain`**: a Desk from before, not moved yet (the app key has not been open on this device since), or a server under the operator key, where the Desk
+ *   stays as it is until task 20.6. It is shown as it is.
+ * - **`locked`**: the Desk is sealed, and this device has no Desk key: it opens when the app key does (`KeyPrompt`). **The Desk shows nothing** meanwhile;
+ *   boards and the Inbox are not the Desk's and show as they do.
+ * - **`old-key`**: a Desk of the old kind, sealed to an age key, that this device cannot move without it: the person gives it once (`UnlockKey`).
+ * - **`unlocked`**: the Desk opens on this device.
+ *
+ * With the app key open, the first device makes the Desk key and a plain Desk moves to it, and a Desk of the old kind has its list keys wrapped again under it
+ * (with the age key this device kept, or the one the person gives). Each is resumable, and read from the working copy each time. The server's word is kept on
+ * the device, so that an offline start knows the same.
  */
-export type KeyStatus = 'loading' | 'plain' | 'offer' | 'locked' | 'unlocked';
+export type KeyStatus = 'loading' | 'plain' | 'locked' | 'old-key' | 'unlocked';
 
 export type UnlockResult =
   'ok' | 'empty' | 'not_a_key' | 'unsupported' | 'several' | 'wrong_key' | 'failed';
 
 export interface KeyApi {
   readonly status: KeyStatus;
-  /** The public key the Desk is sealed to, if there is one. */
-  readonly recipient: string | null;
-  /** Whether the Desk is sealed to a key (set up, or being moved to one), whether or not this device has it yet: what hides the Desk meanwhile. */
+  /** Whether the Desk is sealed (or being moved to its key), whether or not this device can open it: what hides the Desk meanwhile. */
   readonly sealed: boolean;
-  /** Whether the Desk is being moved to its key: the key is set up, and some of the Desk may still be in the clear until this device has sealed it. */
+  /** Whether the Desk is being moved to its key: some of it may still be in the clear until a device that has the key has sealed it. */
   readonly moving: boolean;
   /** How far this device has got in sealing the Desk, while it is doing it. */
   readonly progress: Progress | null;
-  /** Whether this server offers personal keys at all (not in the operator's mode). */
+  /** Whether the Desk moves to the person's keys on this server (not yet under the operator key). */
   readonly available: boolean;
-  /** The key, as the thing that opens list keys, while unlocked. */
-  readonly identity: string | CryptoKey | undefined;
-  /** Sets up a key made or brought here: the public part to the server, the secret to this device. */
-  setUp(identity: string): Promise<'ok' | 'conflict' | 'failed'>;
-  /** Gives this device the key: checked to be the one the Desk was set up with. */
-  unlock(text: string): Promise<UnlockResult>;
-  /** Keeps the Desk plain, for now. */
-  skip(): Promise<boolean>;
-  /** Forgets the key on this device; the Desk asks for it again. */
-  lock(): Promise<void>;
+  /** What opens the Desk's list keys on this device, while it is unlocked: for opening a sealed file of the same Desk. */
+  readonly cipher: DeskCipher | undefined;
+  /** Gives this device the age key a Desk of the old kind was sealed to, once, so that its list keys move to the Desk key. Kept in memory only. */
+  unlockOld(text: string): Promise<UnlockResult>;
 }
 
 interface Server {
   mode: 'none' | 'moving' | 'personal';
-  recipient: string | null;
+  deskKey: string | null;
+  age: boolean;
+  recipient?: string | null;
   available: boolean;
-  offer: boolean;
 }
 
 const cacheKey = (accountId: string) => `tusk.key.${accountId}`;
@@ -66,7 +72,9 @@ const cacheKey = (accountId: string) => `tusk.key.${accountId}`;
 function readCache(accountId: string): Server | undefined {
   try {
     const raw = localStorage.getItem(cacheKey(accountId));
-    return raw ? (JSON.parse(raw) as Server) : undefined;
+    const parsed = raw ? (JSON.parse(raw) as Partial<Server>) : undefined;
+    // What a version before the Desk key kept has no `deskKey`: it is asked again, not believed.
+    return parsed && 'deskKey' in parsed ? (parsed as Server) : undefined;
   } catch {
     return undefined;
   }
@@ -87,81 +95,165 @@ const NONE: KeyApi = {
   sealed: false,
   moving: false,
   progress: null,
-  recipient: null,
   available: false,
-  identity: undefined,
-  setUp: async () => 'failed',
-  unlock: async () => 'failed',
-  skip: async () => false,
-  lock: async () => undefined,
+  cipher: undefined,
+  unlockOld: async () => 'failed',
 };
 
 export function useKey(): KeyApi {
   return useContext(Context) ?? NONE;
 }
 
+const RETRY_MS = 15_000;
+
 export function KeyProvider({ accountId, children }: { accountId: string; children: ReactNode }) {
   const client = useSync();
+  const appKey = useAppKey();
+  const opened = appKey.current.state === 'open' ? appKey.current.key : undefined;
   const [server, setServer] = useState<Server | undefined>(() => undefined);
-  const [identity, setIdentity] = useState<string | CryptoKey | undefined>(undefined);
+  const [deskKey, setDeskKey] = useState<CryptoKey | undefined>(undefined);
+  const [legacy, setLegacy] = useState<string | CryptoKey | undefined>(undefined);
   const [loaded, setLoaded] = useState(false);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [attempt, setAttempt] = useState(0);
   const serverRef = useRef<Server | undefined>(undefined);
   const lastAsked = useRef(0);
 
-  /** Takes the device's key, if it has one and it is the one the Desk was set up with. */
-  const settle = useCallback(
-    async (known: Server) => {
-      serverRef.current = known;
+  const known = useCallback(
+    (answered: Server) => {
+      serverRef.current = answered;
       lastAsked.current = Date.now();
-      setServer(known);
-      if (known.mode === 'none' || known.recipient === null) {
-        client.setCipher(undefined);
-        setIdentity(undefined);
-        return setLoaded(true);
-      }
-      const kept = await loadIdentity(accountId);
-      let valid: string | CryptoKey | undefined;
-      try {
-        if (kept && (await age.identityToRecipient(kept)) === known.recipient) valid = kept;
-      } catch {
-        valid = undefined;
-      }
-      // The working copy seals and opens with the key from here on, or with none (DESIGN.md §9.2).
-      client.setCipher(valid ? new DeskCipher(valid, known.recipient) : undefined);
-      setIdentity(valid);
-      setLoaded(true);
+      writeCache(accountId, answered);
+      setServer(answered);
     },
-    [accountId, client],
+    [accountId],
   );
 
   const refresh = useCallback(async (): Promise<void> => {
-    // What this device last knew is enough to hide a sealed Desk before the server has answered.
-    const known = readCache(accountId);
-    if (known) setServer((have) => have ?? known);
     try {
       const reply = await fetch('/api/encryption', { cache: 'no-store' });
       if (!reply.ok) throw new Error('not ok');
-      const answered = (await reply.json()) as Server;
-      writeCache(accountId, answered);
-      await settle(answered);
+      known((await reply.json()) as Server);
     } catch {
       // Offline, or the server is unwell: what this device last knew. With nothing known it does not guess that the Desk is plain: it stays undecided and
       // asks again, so that a failed request is never taken for an answer.
       const cached = readCache(accountId);
-      if (cached) await settle(cached);
-      else setTimeout(() => void refresh(), 3000);
+      if (cached) {
+        serverRef.current = cached;
+        setServer(cached);
+      } else setTimeout(() => void refresh(), 3000);
     }
-  }, [accountId, settle]);
+  }, [accountId, known]);
 
+  // What this device has, before the server answers: the Desk key it kept, the age key an older version kept, and what it last knew.
   useEffect(() => {
+    let stop = false;
+    void (async () => {
+      const cached = readCache(accountId);
+      if (cached && !stop) {
+        serverRef.current = cached;
+        setServer((have) => have ?? cached);
+      }
+      const [kept, old] = await Promise.all([
+        loadDeskKey(accountId),
+        loadLegacyIdentity(accountId),
+      ]);
+      if (stop) return;
+      setDeskKey(kept);
+      setLegacy(old);
+      setLoaded(true);
+    })();
     void refresh();
-  }, [refresh]);
+    return () => {
+      stop = true;
+    };
+  }, [accountId, refresh]);
 
-  // A device that has the key seals what is still in the clear while the Desk is moving, and asks the server to finish when nothing is (DESIGN.md §9.3).
-  // It is read from the working copy each time, so closing the tab or losing the network only stops it, and the next start picks it up.
-  const moving = loaded && server?.mode === 'moving' && identity !== undefined;
+  // With the app key open: the Desk key from the server, or, on the first device, a new one, which a plain Desk then moves to.
+  useEffect(() => {
+    if (!loaded || !opened || !server?.available || deskKey) return undefined;
+    let stop = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    void (async () => {
+      try {
+        let wrapped = server.deskKey;
+        let key: CryptoKey | undefined;
+        if (wrapped === null) {
+          const made = await newDeskKey(opened, accountId);
+          const reply = await fetch('/api/encryption/begin', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ deskKey: made.wrapped }),
+          });
+          const body = (await reply.json().catch(() => ({}))) as Partial<Server> & {
+            code?: string;
+          };
+          if (reply.ok) key = made.key;
+          // Another device made it first: its key is the Desk's.
+          else if (reply.status === 409 && typeof body.deskKey === 'string') wrapped = body.deskKey;
+          else throw new Error('not kept');
+          if (!stop && body.mode !== undefined) known(body as Server);
+        }
+        if (!key && wrapped !== null) key = await openDeskKey(wrapped, opened, accountId);
+        if (stop || !key) return;
+        await keepDeskKey(accountId, key);
+        setDeskKey(key);
+      } catch {
+        // No network, most likely, or a Desk key that this app key does not open (which is a fault, and is never guessed past): tried again.
+        if (!stop) retry = setTimeout(() => setAttempt((n) => n + 1), RETRY_MS);
+      }
+    })();
+    return () => {
+      stop = true;
+      if (retry) clearTimeout(retry);
+    };
+  }, [accountId, attempt, deskKey, known, loaded, opened, server]);
+
+  // The working copy seals and opens with the Desk key from here on (DESIGN.md §9.2), and with the age key too while a Desk of the old kind moves.
+  const cipher = useMemo(
+    () => (deskKey ? new DeskCipher(deskKey, server?.age ? legacy : undefined) : undefined),
+    [deskKey, legacy, server?.age],
+  );
+  useEffect(() => {
+    client.setCipher(cipher);
+  }, [cipher, client]);
+
+  // A Desk of the old kind: its list keys wrapped again under the Desk key, then the server told, which checks that none is left (RFC 0001 §7.2).
+  const rewrapping = server?.age === true && cipher !== undefined && legacy !== undefined;
+  useEffect(() => {
+    if (!rewrapping || !cipher) return undefined;
+    let stop = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    void (async () => {
+      try {
+        // Every list this device knows of first, so that none is missed.
+        await client.sync({ pullOnly: true });
+        const changes = await cipher.rewrap(client.db);
+        if (changes.length > 0) {
+          await client.commit({ mutationId: crypto.randomUUID(), changes });
+          await client.sync();
+        }
+        const reply = await fetch('/api/encryption/rewrapped', { method: 'POST' });
+        if (stop) return;
+        if (reply.ok) {
+          known((await reply.json()) as Server);
+          await forgetLegacyIdentity(accountId);
+          setLegacy(undefined);
+        } else retry = setTimeout(() => setAttempt((n) => n + 1), RETRY_MS);
+      } catch {
+        if (!stop) retry = setTimeout(() => setAttempt((n) => n + 1), RETRY_MS);
+      }
+    })();
+    return () => {
+      stop = true;
+      if (retry) clearTimeout(retry);
+    };
+  }, [accountId, attempt, cipher, client, known, rewrapping]);
+
+  // A device that has the Desk key seals what is still in the clear while the Desk is moving, and asks the server to finish when nothing is (DESIGN.md §9.3).
+  // It is read from the working copy each time, so closing the tab or losing the network only stops it, and the next start picks it up. A Desk of the old kind
+  // has its list keys moved first.
+  const moving = loaded && server?.mode === 'moving' && cipher !== undefined && server.age !== true;
   useEffect(() => {
     if (!moving) return undefined;
     let stop = false;
@@ -183,12 +275,12 @@ export function KeyProvider({ accountId, children }: { accountId: string; childr
       .then(async (result) => {
         if (stop) return;
         if (result === 'done') await refresh();
-        else retry = setTimeout(() => setAttempt((n) => n + 1), 15_000);
+        else retry = setTimeout(() => setAttempt((n) => n + 1), RETRY_MS);
         setProgress(null);
       })
       .catch(() => {
         // No network, most likely: what is sealed is kept, and it is tried again.
-        if (!stop) retry = setTimeout(() => setAttempt((n) => n + 1), 15_000);
+        if (!stop) retry = setTimeout(() => setAttempt((n) => n + 1), RETRY_MS);
         setProgress(null);
       });
     return () => {
@@ -197,8 +289,8 @@ export function KeyProvider({ accountId, children }: { accountId: string; childr
     };
   }, [attempt, client, moving, refresh]);
 
-  // Before a sync sends anything, this device finds out whether the Desk got a key while it was away. With the key it seals what it had made in the clear;
-  // without it, it holds that back, and the Desk shows the unlock screen, so that nothing is lost and nothing is sent in the clear to a Desk that takes none.
+  // Before a sync sends anything, this device finds out whether the Desk moved while it was away. With the key it seals what it had made in the clear;
+  // without it, it holds that back, and the Desk shows the lock, so that nothing is lost and nothing is sent in the clear to a Desk that takes none.
   useEffect(() => {
     client.setGate(async () => {
       if (Date.now() - lastAsked.current > 20_000) await refresh();
@@ -217,74 +309,36 @@ export function KeyProvider({ accountId, children }: { accountId: string; childr
   }, [client, refresh]);
 
   const api = useMemo<KeyApi>(() => {
-    const status: KeyStatus = !loaded
-      ? 'loading'
-      : !server || server.mode === 'none'
-        ? server?.offer
-          ? 'offer'
-          : 'plain'
-        : identity !== undefined
-          ? 'unlocked'
-          : 'locked';
+    const sealed = server !== undefined && (server.mode !== 'none' || server.deskKey !== null);
+    const status: KeyStatus =
+      !loaded || (server === undefined && deskKey === undefined)
+        ? 'loading'
+        : !server?.available && deskKey === undefined
+          ? 'plain'
+          : !sealed && deskKey === undefined
+            ? 'plain'
+            : deskKey === undefined
+              ? 'locked'
+              : server?.age && legacy === undefined
+                ? 'old-key'
+                : 'unlocked';
     return {
       status,
-      sealed: server !== undefined && server.mode !== 'none',
-      moving: server?.mode === 'moving',
+      sealed,
+      moving: server?.mode === 'moving' || server?.age === true,
       progress,
-      recipient: server?.recipient ?? null,
       available: server?.available ?? false,
-      identity,
-      async setUp(secret) {
-        try {
-          const recipient = await age.identityToRecipient(secret);
-          // The secret is on this device before the server hears that there is a key, so that a failure between the two leaves a key with nothing sealed to it
-          // and never a Desk sealed to a key nobody has.
-          await keepIdentity(accountId, secret);
-          const reply = await fetch('/api/encryption/begin', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ recipient }),
-          });
-          if (!reply.ok) {
-            await forgetKey(accountId);
-            return reply.status === 409 ? 'conflict' : 'failed';
-          }
-          await refresh();
-          return 'ok';
-        } catch {
-          return 'failed';
-        }
-      },
-      async unlock(text) {
+      cipher,
+      async unlockOld(text) {
         const parsed = await parseIdentity(text);
         if (!parsed.ok) return parsed.reason;
-        // Told apart before it is kept: a key that is a key but not this Desk's.
+        // Told apart before it is used: a key that is a key but not this Desk's.
         if (!server?.recipient || parsed.recipient !== server.recipient) return 'wrong_key';
-        try {
-          await keepIdentity(accountId, parsed.identity);
-          await refresh();
-          return 'ok';
-        } catch {
-          return 'failed';
-        }
-      },
-      async skip() {
-        try {
-          const reply = await fetch('/api/encryption/skip', { method: 'POST' });
-          if (!reply.ok) return false;
-          await refresh();
-          return true;
-        } catch {
-          return false;
-        }
-      },
-      async lock() {
-        await forgetKey(accountId);
-        client.setCipher(undefined);
-        setIdentity(undefined);
+        setLegacy(parsed.identity);
+        return 'ok';
       },
     };
-  }, [accountId, client, identity, loaded, progress, refresh, server]);
+  }, [cipher, deskKey, legacy, loaded, progress, server]);
 
   return <Context.Provider value={api}>{children}</Context.Provider>;
 }

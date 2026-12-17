@@ -7,7 +7,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 export const EMAIL = 'owner@example.com';
 export const PASSWORD = 'correct horse battery';
 
-export async function ensureAccount(page: Page, options: { skipKeyOffer?: boolean } = {}) {
+export async function ensureAccount(page: Page) {
   await page.goto('/sign-up');
   const create = page.getByRole('heading', { name: 'Create your account' });
   if (!(await create.isVisible())) return;
@@ -19,31 +19,15 @@ export async function ensureAccount(page: Page, options: { skipKeyOffer?: boolea
   await expect(KIT(page).or(page.getByRole('button', { name: 'User menu' }))).toBeVisible();
   await keepTheKit(page);
   await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible();
-  // The Desk offers a key of its own once (DESIGN.md §9.1). The tests that share this account keep the Desk plain, as most people will, by pressing Skip.
-  if (options.skipKeyOffer !== false) {
-    await page.goto('/desk');
-    await page
-      .getByRole('region', { name: 'A key for your Desk' })
-      .getByRole('button', { name: 'Skip' })
-      .click();
-    await expect(page.getByRole('region', { name: 'A key for your Desk' })).toHaveCount(0);
-  }
   await signOut(page);
 }
 
 /**
- * Waits for the Desk to be usable (`ready` is something only a usable Desk shows), skipping the offer of a key of one's own if it is in the way. The
- * offer is skipped by `ensureAccount` only when that makes the account; an account made another way (a test that made it through the API) shows it on the
- * first visit, and until it is answered the Desk has no list. Whichever test of a shard goes first must not decide that for the others.
+ * Waits for the Desk to be usable (`ready` is something only a usable Desk shows). Every Desk is sealed under the person's Tusk key (RFC 0001 §3.2), so a Desk
+ * whose key this page has not opened yet is a moment in coming: the first sign-in of an account makes the key, and its first list then.
  */
-export async function deskReady(page: Page, ready: Locator) {
-  const offer = page.getByRole('region', { name: 'A key for your Desk' });
-  await expect(ready.first().or(offer)).toBeVisible();
-  if (await offer.isVisible()) {
-    await offer.getByRole('button', { name: 'Skip' }).click();
-    await expect(offer).toHaveCount(0);
-    await expect(ready.first()).toBeVisible();
-  }
+export async function deskReady(_page: Page, ready: Locator) {
+  await expect(ready.first()).toBeVisible({ timeout: 15_000 });
 }
 
 /**
@@ -124,4 +108,22 @@ export async function signInValueFor(
   };
   const vault = localVault({ clientId: 'tusk', vaultId, backend: none });
   return (await vault.derive(password, email.trim().toLowerCase())).signIn;
+}
+
+/**
+ * Signs in over the API, with no page: the session is there, and the page never had the password to open the person's keys with, as after a passkey. Sign-in
+ * is rate-limited from one address, which both browsers share: told so, it waits the window out, as `trySignIn` does.
+ */
+export async function signInWithoutKeys(page: Page, email: string, password: string) {
+  const value = await signInValueFor(page.request, email, password);
+  let reply = await page.request.post('/api/auth/sign-in/email', {
+    data: { email, password: value },
+  });
+  for (let attempt = 0; reply.status() === 429 && attempt < 3; attempt++) {
+    await page.waitForTimeout(10_500);
+    reply = await page.request.post('/api/auth/sign-in/email', {
+      data: { email, password: value },
+    });
+  }
+  expect(reply.ok()).toBe(true);
 }

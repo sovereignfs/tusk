@@ -2,7 +2,7 @@
 
 ## Status
 
-⏳ In progress: 20.1 and 20.2 are done.
+⏳ In progress: 20.1, 20.2 and 20.3 are done.
 
 ## Overview
 
@@ -85,15 +85,40 @@ not tested end to end**: Tusk's fake Sovereign has no key release, so suite mode
 A passkey signs in without the keys (the PRF extension is not wired), and the page then asks for the password. The offline shell has no key source,
 since it has no server to ask: it shows no prompt, which is right while nothing needs the key.
 
-#### 📋 20.3 — The Desk on the app key
+#### ✅ 20.3 — The Desk on the app key
 
 **Goal:** every Desk is sealed under the app key, and plain and age-sealed Desks move to it.
 
-**Design:** RFC 0001 §3.2, §7.1, §7.2. **Depends on:** 20.2.
+**Design:** RFC 0001 §3.2, §7.1, §7.2, and its amendment 1. **Depends on:** 20.2.
 
 **Technical:** list keys wrapped under the app key, the field cipher kept; the move in the browser, resumable; `src/cipher/identity.ts` and age go.
 
 **Accepts when:** a plain and an age-sealed Desk move with nothing lost, offline devices converge, and no plain field reaches the server.
+
+**Done as:** **a Desk key between the app key and the list keys** (RFC 0001 amendment 1): the app key opens only with the server, and the Desk opens
+offline. `src/cipher/desk-key.ts` makes it (32 bytes, wrapped under the app key, bound to the account), `list-key.ts` wraps a list key under it (bound
+to the list), both in the field cipher's form through `wrap.ts`, so the sync validator's alphabet is unchanged (a list key is 82 characters). The server
+keeps it once (`account_settings.desk_key`, migration `0019_add_desk_key`; `keepDeskKey`, a conditional update, `POST /api/encryption/begin` with
+`{ deskKey }`, 409 with the one that stands). A device keeps it as a key that cannot be read back (`src/cipher/vault.ts`, version 2 of `tusk-vault`) until
+sign-out. `src/screens/KeyContext.tsx` is rewritten over `useAppKey`: with the app key open it makes or opens the Desk key, a plain Desk then moves
+through the existing `moveToKey`, and the status is `plain`, `locked`, `old-key` or `unlocked`. **A Desk sealed to an age key** keeps its fields: each
+list key is wrapped again under the Desk key (`DeskCipher.rewrap`), the one change of a list's key the sync server takes, and only while the account
+still has its age recipient (`ageKeys`); `POST /api/encryption/rewrapped` clears the recipient once `ageKeysRemaining` is 0, and from then the server
+refuses a list key in the old form, new or changed, as it does for every account that never had one. The age key comes from what an older version
+kept on the device (`loadLegacyIdentity`), or once from the person (`UnlockKey`, rewritten), and is kept in memory only. **Gone:** the offer of a key
+(`KeyOffer`), its skip and setup routes and functions, Settings' "turn it on" and "forget the key on this device", and the age wrapping of new lists. A
+sealed file opens with the same account's Desk key (`unsealDesk` takes what opens a list key). **Tests:** the keys (`list-key.test.ts`, the vault, the
+endpoint and its race), the move off age on a real server (`migrate.test.ts`: two devices, one offline with an edit, a third that never had the age key
+reads everything, every list key on the server in the new form; seen to fail without the one rewrap allowed), the existing seal, move, convergence,
+sign-out and backup suites on the Desk key, also under `TUSK_TEST_OPERATOR=on`; in the browsers, the chain from the app key to a field with the Desk key
+stored and given back by Chromium and WebKit (`e2e/cipher.spec.ts`), and a Desk sealed from the first sign-in, locked on a page without the key and
+opened with the password (`e2e/key.spec.ts`).
+
+**Left out:** **age is still read**, for the move alone (`age-list-key.ts`, `age-form.ts`, `identity.ts`, `bech32.ts`, `device.ts`, `age-encryption`,
+`UnlockKey`): RFC 0001 §7.2 keeps it for one minor release, and 20.6 removes it. **Under the operator key** a Desk does not move yet and no Desk key is
+made; 20.6 does that with the operator key's removal. A person who lost their age key cannot move that Desk, as they could not open it before. The
+move off age is not tested in a browser, since making an old Desk needs the database; the unit test does it on all three forms. The `key_offered_at`
+column is read by nothing and stays, as a released column does.
 
 #### 📋 20.4 — Workspace and board keys
 
@@ -121,7 +146,9 @@ since it has no server to ask: it shows no prompt, which is right while nothing 
 
 **Design:** RFC 0001 §6, §7.3. **Depends on:** 20.4.
 
-**Technical:** a member's browser moves a workspace; `src/workspaces/content.ts`'s operator sealing and `src/crypto/operator*.ts` removed.
+**Technical:** a member's browser moves a workspace; `src/workspaces/content.ts`'s operator sealing and `src/crypto/operator*.ts` removed. A Desk under
+the operator key moves to the Desk key as a plain one does. **Age's reader goes** (20.3 kept it one release): `src/cipher/age-list-key.ts`,
+`age-form.ts`, `identity.ts`, `bech32.ts`, `device.ts`, `UnlockKey`, the legacy store of `vault.ts` and `age-encryption`.
 
 **Accepts when:** an instance on the operator key upgrades with nothing lost, and the setting stops the server with what to do.
 

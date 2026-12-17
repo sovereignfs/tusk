@@ -93,7 +93,8 @@ function unique(seen: Set<string>, id: string, path: string): void {
 }
 
 const CIPHER_FIELD = /^[A-Za-z0-9_-]{20,40000}$/;
-const WRAPPED = /^[A-Za-z0-9_-]{100,600}$/;
+/** A list's wrapped key: 82 characters under the Desk key (`src/cipher/list-key.ts`), or an age file in the old form, which a file made before task 20.3 holds. */
+const WRAPPED = /^(?:[A-Za-z0-9_-]{82}|[A-Za-z0-9_-]{100,600})$/;
 
 /** A sealed row's fields: only the names its table has, each ciphertext, and a list's `key` plain and wrapped. A field in the clear is no part of a sealed file. */
 function sealedFields(

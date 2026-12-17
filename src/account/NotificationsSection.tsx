@@ -135,9 +135,8 @@ export function NotificationsSection() {
         <>
           <p className={styles.muted}>
             What goes outside Tusk carries a card’s title, so the title is then in your inbox or on
-            your phone, and in whatever carries it. A Desk sealed with a key of its own is not read
-            by the server: for it a brief and a reminder say how many cards and when, and never
-            what.
+            your phone, and in whatever carries it. Your Desk is sealed, and is not read by the
+            server: for it a brief and a reminder say how many cards and when, and never what.
           </p>
           <ul className={styles.list}>
             <li>
@@ -205,10 +204,10 @@ export function NotificationsSection() {
             {key.sealed ? (
               <li>
                 <p className={styles.muted}>
-                  Your Desk is sealed with a key of your own, so this server cannot read it: it
-                  cannot count what is due in a daily brief, and for a reminder it knows only the
-                  time. Email and the bell say “You have cards due”, and nothing more. A device that
-                  has your key can say which card: it keeps the Desk open to the notification, which
+                  Your Desk is sealed with your Tusk key, so this server cannot read it: it cannot
+                  count what is due in a daily brief, and for a reminder it knows only the time.
+                  Email and the bell say “You have cards due”, and nothing more. A device that opens
+                  your Desk can say which card: it keeps the Desk open to the notification, which
                   Push wakes at the time. A device you have not opened Tusk on for 14 days stops
                   getting these reminders.
                 </p>
@@ -224,14 +223,14 @@ export function NotificationsSection() {
                   />
                 ) : (
                   <p className={styles.muted}>
-                    Unlock your Desk on this device to have a reminder name the card here.
+                    Open your Desk on this device to have a reminder name the card here.
                   </p>
                 )}
                 {key.status === 'unlocked' && naming ? (
                   <p className={styles.muted}>
                     This device keeps your Desk’s list keys where Tusk’s service worker can read
                     them, so that the notification can open a card. They are removed when you sign
-                    out, lock your Desk, forget your key or turn this off.
+                    out or turn this off.
                   </p>
                 ) : null}
               </li>

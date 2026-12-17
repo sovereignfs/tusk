@@ -1,13 +1,19 @@
 import { CipherError } from '../cipher/errors';
-import { importListKey, openField } from '../cipher/field';
-import { unwrapListKey } from '../cipher/list-key';
+import { openField } from '../cipher/field';
 import type { LocalRow } from '../local/rows';
 import type { DeskPart, SealedDeskPart } from './format';
 import { buildDesk } from './format';
 
 /**
- * Opening a sealed Desk from a file (DESIGN.md §9.4, §21.3), in the browser, with the person's key. **Without the right key it says so, and writes nothing:**
- * `wrong_key` when none of the lists' keys is this identity's, which is told apart from `unreadable` for a file whose rows do not open under keys that do.
+ * What opens a list's key: the Desk's cipher on this device (`DeskCipher.openListKey`), the Desk key, and the age key while a Desk of the old kind moves.
+ * `undefined` for a key it does not open.
+ */
+export type ListKeyOpener = (wrapped: string, listId: string) => Promise<CryptoKey | undefined>;
+
+/**
+ * Opening a sealed Desk from a file (DESIGN.md §9.4, §21.3), in the browser, with the person's keys: **the same account's**, since its Desk key is the one its
+ * lists' keys are wrapped under (RFC 0001 §3.2). **Without the right key it says so, and writes nothing:** `wrong_key` when none of the lists' keys opens,
+ * which is told apart from `unreadable` for a file whose rows do not open under keys that do.
  * What comes out is a Desk like any other, which is imported by `importDesk` under new ids and sealed again under new keys by the Desk it goes into.
  */
 export type Unsealed =
@@ -18,20 +24,16 @@ type Row = { id: string; fields: Record<string, { c: string } | { v: string }> }
 
 export async function unsealDesk(
   sealed: SealedDeskPart,
-  identity: string | CryptoKey,
+  openListKey: ListKeyOpener,
 ): Promise<Unsealed> {
   const keys = new Map<string, CryptoKey>();
   let wrong = 0;
   for (const list of sealed.lists) {
     const wrapped = list.fields.key;
     if (!wrapped || !('v' in wrapped)) return { ok: false, reason: 'unreadable' };
-    try {
-      keys.set(list.id, await importListKey(await unwrapListKey(wrapped.v, identity)));
-    } catch (error) {
-      if (!(error instanceof CipherError)) throw error;
-      if (error.kind === 'wrong_key') wrong += 1;
-      else return { ok: false, reason: 'unreadable' };
-    }
+    const key = await openListKey(wrapped.v, list.id);
+    if (key) keys.set(list.id, key);
+    else wrong += 1;
   }
   // A key that opens none of the lists is not this Desk's. One that opens some and not others is a file that is not whole.
   if (sealed.lists.length > 0 && wrong === sealed.lists.length)

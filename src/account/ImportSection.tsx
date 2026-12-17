@@ -87,26 +87,29 @@ export function ImportSection() {
       // are then sealed again under the new lists' keys. Without the key, or with another, it says so and writes nothing.
       let deskSource = file.desk;
       if (file.sealedDesk) {
-        if (key.identity === undefined)
+        const cipher = key.cipher;
+        if (cipher === undefined)
           return setStage({
             kind: 'failed',
             message:
-              'This file holds a Desk sealed with a key, and the key is needed to read it. Give your Desk that key first (unlock it, or turn the same key on in Settings > Data > Encryption), then import it. Nothing was imported.',
+              'This file holds a sealed Desk, and your Desk needs to be open on this device to read it. Unlock Tusk, then import it. Nothing was imported.',
           });
-        const opened = await unsealDesk(file.sealedDesk, key.identity);
+        const opened = await unsealDesk(file.sealedDesk, (wrapped, listId) =>
+          cipher.openListKey(wrapped, listId),
+        );
         if (!opened.ok)
           return setStage({
             kind: 'failed',
             message:
               opened.reason === 'wrong_key'
-                ? 'This file was sealed with a different key than the one your Desk has. Nothing was imported.'
+                ? 'This file was sealed by another account, or with the key your Desk had before it moved to your Tusk key. Nothing was imported.'
                 : 'This file could not be opened with your key. It may be damaged. Nothing was imported.',
           });
         deskSource = opened.desk;
-      } else if (file.desk && key.status === 'locked') {
+      } else if (file.desk && (key.status === 'locked' || key.status === 'old-key')) {
         return setStage({
           kind: 'failed',
-          message: 'Unlock your Desk with its key first, then import. Nothing was imported.',
+          message: 'Open your Desk on this device first, then import. Nothing was imported.',
         });
       }
       const desk = await deskPart(deskSource);

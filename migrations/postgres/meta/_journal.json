@@ -134,6 +134,13 @@
       "when": 1794143677265,
       "tag": "0018_add_notice_read_state",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797525854750,
+      "tag": "0019_add_desk_key",
+      "breakpoints": true
     }
   ]
 }

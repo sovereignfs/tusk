@@ -12,13 +12,20 @@ titled `Release vX.Y.Z` is refused without it (RELEASING.md).
 signs in through Sovereign and also had its own accounts now signs in through Sovereign only, and those accounts can no longer sign in: have their
 people export what they keep in Tusk first (Settings, Data), and import it after signing in through Sovereign.
 
+**A Desk sealed with an age key of your own** asks for that key once after the upgrade, on a device that did not keep it: have the file to hand. The
+release after this one no longer reads that key, so open every such Desk once before upgrading again.
+
 ### Added
 
 - **A key of your own for Tusk** ([RFC 0001](docs/rfcs/0001-the-suites-sign-in-and-encryption.md)): on an instance that runs alone, your password
   makes it the first time you sign in and opens it on every device after, and Tusk shows you a **recovery kit** once, the only way back if you forget
-  your password. Through Sovereign, Sovereign gives it to Tusk. Nothing is encrypted with it yet; the next releases move your Desk and boards onto it.
+  your password. Through Sovereign, Sovereign gives it to Tusk. Your Desk is sealed with it (below); the next releases move boards onto it.
 - A browser where your key is not open yet (signed in with a passkey, say) asks for your password to unlock it. Changing your password keeps it; after
   a reset, the recovery kit unlocks it once.
+
+- **Your Desk is sealed for everyone**, in your browser, so that only you can read it, with nothing to turn on or save. A Desk you have already moves
+  by itself the first time you open Tusk after the upgrade, in the background, and you can go on using it. It still opens offline on a device you
+  have used. Boards are not sealed yet.
 
 ### Changed
 
@@ -31,6 +38,8 @@ people export what they keep in Tusk first (Settings, Data), and import it after
 ### Removed
 
 - Linking a Sovereign account to an account of Tusk's own, in Settings, Security, and unlinking it.
+- The offer of an age key of your own, after sign-up and in Settings, Data: every Desk is sealed now. Forgetting the key on one device is signing out
+  of it.
 
 ### Fixed
 

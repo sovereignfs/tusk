@@ -1,65 +1,50 @@
 'use client';
 
-import { useState } from 'react';
-import { Button } from '@sovereignfs/ui';
-import { KeyOffer } from '../screens/KeyOffer';
 import { useKey } from '../screens/KeyContext';
 import styles from './Account.module.css';
 
 /**
- * Settings, Data, Encryption (DESIGN.md §9.1, §19): whether the Desk has a key of its own, and whether this device has it. It says plainly what a key does and
- * does not cover (the Desk, not the boards, which the server reads), and in the operator's mode (§9.5) that the operator manages encryption and a key of
- * one's own is not available. The offer itself is the one the Desk makes, and this points to it. Turning a key on for a Desk that has data is task 14.4's.
+ * Settings, Data, Encryption (DESIGN.md §9, §19, RFC 0001 §6): how the Desk is kept, in plain words, and whether this device opens it. **There is nothing to
+ * turn on:** every Desk is sealed under the person's Tusk key, which their password (or Sovereign) opens. It says what that covers and what not, and never
+ * calls it more than it is. Under the operator's mode (§9.5) the server seals the Desk itself until task 20.6, and it says so.
  */
 export function EncryptionSection() {
   const key = useKey();
-  const [turningOn, setTurningOn] = useState(false);
   return (
     <div className={styles.group}>
       <h2>Encryption</h2>
-      <p>Your Desk can be yours alone. Boards are shared, and the server can read them.</p>
+      <p>
+        Only you can read your Desk. Boards are shared, and the server can still read them. Not yet
+        audited.
+      </p>
       {key.status === 'loading' ? <p className={styles.hint}>…</p> : null}
       {key.status === 'plain' && !key.available ? (
         <p className={styles.muted}>
-          This server manages encryption itself, and can read your data. A key of your own is not
-          offered here.
+          This server seals what it stores with a key of its own, and can read your data. Your Desk
+          moves to your own key in a later version.
         </p>
       ) : null}
       {key.status === 'plain' && key.available ? (
-        <>
-          <p className={styles.muted}>
-            Your Desk is stored as plain text on the server. You can seal it with a key of your own
-            at any time; your Desk is sealed on this device and sent in the background, and you can
-            go on using it. It cannot be turned back off: to go back, export and start again.
-          </p>
-          {turningOn ? (
-            <KeyOffer force />
-          ) : (
-            <div className={styles.row}>
-              <Button variant="secondary" onClick={() => setTurningOn(true)}>
-                Turn on a key of my own
-              </Button>
-            </div>
-          )}
-        </>
-      ) : null}
-      {key.status === 'offer' ? (
         <p className={styles.muted}>
-          You have not chosen yet. Your <a href="/desk">Desk</a> will ask you.
+          Your Desk is still stored as plain text. It is sealed with your Tusk key once Tusk is
+          unlocked on this device.
         </p>
       ) : null}
       {key.status === 'locked' ? (
+        <p role="status">Your Desk is sealed, and opens on this device once Tusk is unlocked.</p>
+      ) : null}
+      {key.status === 'old-key' ? (
         <p role="status">
-          Your Desk is sealed with a key of your own, and this device does not have it. Open your{' '}
-          <a href="/desk">Desk</a> to give it the key.
+          Your Desk was sealed with a key of your own, before Tusk had one key for everything. Open
+          your <a href="/desk">Desk</a> to give it that key once.
         </p>
       ) : null}
       {key.status === 'unlocked' ? (
         <>
           <p role="status">
             {key.moving
-              ? 'Your Desk is being sealed with a key of your own, and this device has it.'
-              : 'Your Desk is sealed with a key of your own, and this device has it.'}
+              ? 'Your Desk is being sealed with your Tusk key on this device.'
+              : 'Your Desk is sealed with your Tusk key, and opens on this device.'}
           </p>
           {key.progress ? (
             <p role="status" aria-label="Sealing the Desk">
@@ -71,14 +56,9 @@ export function EncryptionSection() {
             </p>
           ) : null}
           <p className={styles.hint}>
-            It stays on this device until you sign out. Nobody can recover it for you: keep the file
-            you saved.
+            It stays on this device until you sign out. Your password opens it on another, and your
+            recovery kit if you forget the password.
           </p>
-          <div className={styles.row}>
-            <Button variant="secondary" onClick={() => void key.lock()}>
-              Forget the key on this device
-            </Button>
-          </div>
         </>
       ) : null}
     </div>

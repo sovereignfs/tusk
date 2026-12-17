@@ -144,8 +144,8 @@ The key source is decided **per account, by how it signs in**, which in two excl
 
 - **Unchanged:** 32 random bytes for each list, fields AES-GCM bound to table, row and field (`src/cipher/field.ts`), the wrapped key kept in the
   list's own field `key` so that it syncs, is purged and comes back with the list.
-- **Changed:** the list key is wrapped **under the person's app key**, with WebCrypto's AES-GCM and the list's id as associated data, in place of
-  age. When the SDK publishes a call that wraps a document key under one's own app key (raised by Shopper in `sovereign`), Tusk moves onto it.
+- **Changed:** the list key is wrapped **under the person's Desk key** (amendment 1), itself wrapped under the app key, with WebCrypto's AES-GCM and the
+  list's id as associated data, in place of age. When the SDK publishes a call that wraps a document key under one's own app key (raised by Shopper in `sovereign`), Tusk moves onto it.
 - The service worker's wake is unchanged: on a device whose person chose it, it is given list keys and never the app key (§25.2).
 
 #### 3.3 Workspace and board keys
@@ -302,7 +302,7 @@ In this order, as the tasks of epic 20 ([`docs/epics/suite.md`](../epics/suite.m
 
 1. The two modes and the packages (§1). Done in 20.1.
 2. The vault and the app key, the kit, and `LockedState` (§3.1). Done in 20.2.
-3. The Desk on the app key, and moving plain and age-sealed Desks (§3.2, §7.1, §7.2).
+3. The Desk on the app key, and moving plain and age-sealed Desks (§3.2, §7.1, §7.2). Done in 20.3, with amendment 1.
 4. Workspace and board keys, operations and activity in ciphertext, notices without content (§3.3, §3.4, §4).
 5. Publishing, export, import and backup (§5).
 6. Moving workspaces, and removing the operator key (§6, §7.3).
@@ -315,3 +315,21 @@ In this order, as the tasks of epic 20 ([`docs/epics/suite.md`](../epics/suite.m
 
 Accept the two modes (§1), encryption always on for the Desk and workspaces (§2, §3), and the removal of the age and operator keys (§6), as
 settled above.
+
+## Amendment 1: the Desk key (task 20.3, 2026-12-17)
+
+**§3.2 said a list key is wrapped under the app key. It is wrapped under a Desk key, which is wrapped under the app key.** The app key opens only with
+the server's help: `open()` needs the session's key secret (sdk §9.3), so a device that is offline has no app key. The Desk is offline-first (`DESIGN.md`
+§8), and a list key wrapped under the app key could be neither opened nor made offline: a device that started with no network would show nothing of its
+Desk, and a list made offline could not be given a key.
+
+- **The Desk key** is 32 random bytes per account, made by the first device that opens the app key. The server keeps it wrapped under the app key, bound
+  to the account (`account_settings.desk_key`), set once by a conditional update so that two devices that make one at once end with the first's.
+- **A device keeps it** as a WebCrypto key that cannot be read back, in IndexedDB, per account, until sign-out (`src/cipher/vault.ts`). Chromium and
+  WebKit both store such an AES key and give it back (`e2e/cipher.spec.ts`), which they did not for the age key's X25519 form.
+- **What it gives up:** a session that ends while a device is offline, or is ended from another device, leaves that device able to read its Desk until it
+  next reaches the server and signs out, where the app key alone would leave it nothing. That is what a device that kept the age key could do before, and
+  less than Shopper's devices keep (its working copy holds opened text). Signing out, and an ended session found at the next sync, delete it.
+- **A new device needs nothing more:** the app key the person's password, kit or Sovereign opens brings the Desk key with it.
+- **Rejected:** wrapping list keys under the app key directly (no offline Desk); keeping the app key itself on the device past its session (the SDK
+  binds it to the session on purpose, and every encrypted app of the suite would then differ in what a session's end means).

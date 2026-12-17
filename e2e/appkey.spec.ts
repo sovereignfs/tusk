@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { EMAIL, PASSWORD, ensureAccount, signInValueFor, signOut, trySignIn } from './helpers';
+import { EMAIL, PASSWORD, ensureAccount, signInWithoutKeys, signOut, trySignIn } from './helpers';
 
 /**
  * The app key, standalone (RFC 0001 §3.1, task 20.2): the password a person signs in with opens their keys in this browser, so a sign-in after the first
@@ -25,18 +25,7 @@ test('a session whose keys this browser has not opened is locked, says so, and o
 }) => {
   await ensureAccount(page);
   // Signed in over the API: the session is there, and the page never had the password to open the keys with.
-  // Sign-in is rate-limited from one address, which both browsers share: told so, it waits the window out, as `trySignIn` does.
-  const value = await signInValueFor(page.request, EMAIL, PASSWORD);
-  let signedIn = await page.request.post('/api/auth/sign-in/email', {
-    data: { email: EMAIL, password: value },
-  });
-  for (let attempt = 0; signedIn.status() === 429 && attempt < 3; attempt++) {
-    await page.waitForTimeout(10_500);
-    signedIn = await page.request.post('/api/auth/sign-in/email', {
-      data: { email: EMAIL, password: value },
-    });
-  }
-  expect(signedIn.ok()).toBe(true);
+  await signInWithoutKeys(page, EMAIL, PASSWORD);
   await page.goto('/desk');
   await expect(page.getByRole('heading', { name: 'Unlock to see this' })).toBeVisible();
   const locked = page.getByRole('form', { name: 'Unlock' });

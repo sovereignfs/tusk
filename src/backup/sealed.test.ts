@@ -1,11 +1,11 @@
 import 'fake-indexeddb/auto';
 import { randomBytes } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { createIdentity } from '../cipher/identity';
+import { sealFromStart, testKeys } from '../cipher/test-keys';
 import { entryOf, ringOf } from '../crypto/keys';
 import type { Database } from '../db/client';
 import { testTarget } from '../db/test-support';
-import { beginMove, finishMove, setUpPersonalKey } from '../encryption/state';
+import { finishMove, keepDeskKey } from '../encryption/state';
 import { importDesk } from '../portability/import-desk';
 import { validateFile } from '../portability/validate';
 import { unsealDesk } from '../portability/unseal';
@@ -18,6 +18,12 @@ import { type Harness, harness, settleAll } from '../sync/sim-support';
 import { account, card, check, list, makeStore, mutation } from '../sync/test-support';
 import { confirmKey, connectRepository, readConnection } from './connection';
 import { type RunDeps, runBackup } from './run';
+
+/** What opens a sealed file's list keys: a Desk's cipher over this Desk key. */
+const opener = (deskKey: CryptoKey) => {
+  const cipher = new DeskCipher(deskKey);
+  return (wrapped: string, listId: string) => cipher.openListKey(wrapped, listId);
+};
 
 /**
  * Backing up a Desk that has a key of its own (DESIGN.md §9.4, §21.3): the file is the Desk as the server has it, ciphertext in every field with each list's
@@ -71,10 +77,10 @@ const written = async (ref: RepositoryRef) =>
 describe(`backing up a Desk with a key of its own (${leg})`, () => {
   it('writes the Desk as ciphertext with its wrapped keys and says so, and holds nothing of what was written', async () => {
     const owner = account();
-    const key = await createIdentity();
-    expect((await setUpPersonalKey(database, owner, key.recipient, 1)).ok).toBe(true);
+    const key = await testKeys(owner);
+    await sealFromStart(database, owner, key);
     const a = await devices.device(owner, { plain: 'refuse' });
-    a.client.setCipher(new DeskCipher(key.identity, key.recipient));
+    a.client.setCipher(new DeskCipher(key.deskKey));
     const home = list({ title: 'Sealed list' });
     const c = card(home.id, {
       fields: { title: { v: 'Sealed card' }, description: { v: 'Sealed words' } },
@@ -110,7 +116,7 @@ describe(`backing up a Desk with a key of its own (${leg})`, () => {
     // The key opens it, another key says it is the wrong one, and a changed field says it is damaged.
     const sealedPart = read.file.sealedDesk;
     if (!sealedPart) throw new Error('no sealed Desk');
-    const opened = await unsealDesk(sealedPart, key.identity);
+    const opened = await unsealDesk(sealedPart, opener(key.deskKey));
     expect(opened).toMatchObject({ ok: true });
     if (opened.ok) {
       expect(opened.desk.lists[0]).toMatchObject({ title: 'Sealed list' });
@@ -120,7 +126,7 @@ describe(`backing up a Desk with a key of its own (${leg})`, () => {
         checklist: [{ title: 'Sealed item' }],
       });
     }
-    expect(await unsealDesk(sealedPart, (await createIdentity()).identity)).toEqual({
+    expect(await unsealDesk(sealedPart, opener((await testKeys(account())).deskKey))).toEqual({
       ok: false,
       reason: 'wrong_key',
     });
@@ -129,18 +135,18 @@ describe(`backing up a Desk with a key of its own (${leg})`, () => {
     };
     const title = damaged.cards[0]?.fields.title;
     if (title) title.c = `${title.c.slice(0, -4)}AAAA`;
-    expect(await unsealDesk(damaged as never, key.identity)).toEqual({
+    expect(await unsealDesk(damaged as never, opener(key.deskKey))).toEqual({
       ok: false,
       reason: 'unreadable',
     });
   });
 
-  it('restores into another account that has the key, under new ids and sealed again, and needs the key to', async () => {
+  it('restores with the Desk key, under new ids and sealed again, and needs the key to', async () => {
     const owner = account();
-    const key = await createIdentity();
-    await setUpPersonalKey(database, owner, key.recipient, 1);
+    const key = await testKeys(owner);
+    await sealFromStart(database, owner, key);
     const a = await devices.device(owner, { plain: 'refuse' });
-    a.client.setCipher(new DeskCipher(key.identity, key.recipient));
+    a.client.setCipher(new DeskCipher(key.deskKey));
     const home = list({ title: 'Restored list' });
     const c = card(home.id, { fields: { title: { v: 'Restored card' } } });
     await a.client.commit(mutation(home, c));
@@ -152,12 +158,13 @@ describe(`backing up a Desk with a key of its own (${leg})`, () => {
     const read = validateFile(content);
     if (!read.ok || !read.file.sealedDesk) throw new Error('no sealed Desk');
 
-    // A new account with the same key: opens the file and imports it as it imports any, sealed on its way in.
+    // A Desk with the same Desk key (as a device of the same account has, from its app key): opens the file and imports it as it imports any, sealed on its
+    // way in. A new account is used so that what is imported is all there is.
     const fresh = account();
-    await setUpPersonalKey(database, fresh, key.recipient, 1);
+    await sealFromStart(database, fresh, key);
     const b = await devices.device(fresh, { plain: 'refuse' });
-    b.client.setCipher(new DeskCipher(key.identity, key.recipient));
-    const opened = await unsealDesk(read.file.sealedDesk, key.identity);
+    b.client.setCipher(new DeskCipher(key.deskKey));
+    const opened = await unsealDesk(read.file.sealedDesk, opener(key.deskKey));
     if (!opened.ok) throw new Error(opened.reason);
     const imported = importDesk(
       opened.desk,
@@ -180,7 +187,7 @@ describe(`backing up a Desk with a key of its own (${leg})`, () => {
 
   it('waits while the Desk is moving, then until the person has confirmed what stays readable, and then writes it sealed', async () => {
     const owner = account();
-    const key = await createIdentity();
+    const key = await testKeys(owner);
     const a = await devices.device(owner);
     const home = list({ title: 'Plain at first' });
     await a.client.commit(
@@ -195,9 +202,9 @@ describe(`backing up a Desk with a key of its own (${leg})`, () => {
     expect(before.ok).toBe(true);
     expect(await written(ref)).toHaveLength(1);
 
-    await beginMove(database, owner, key.recipient, 1);
+    await keepDeskKey(database, owner, key.wrapped, 1);
     expect(await runBackup(deps(), owner, NOW, 'manual')).toEqual({ ok: false, problem: 'moving' });
-    a.client.setCipher(new DeskCipher(key.identity, key.recipient));
+    a.client.setCipher(new DeskCipher(key.deskKey));
     await moveToKey(a.client, {
       finish: async () => ((await finishMove(database, owner)).ok ? 'done' : 'not_moving'),
     });

@@ -6,20 +6,23 @@ import { tableOf } from '../sync/tables';
 import { STRUCTURAL_FIELDS, decodeFields } from '../sync/validate';
 import * as postgresApp from '../db/schema/postgres/app';
 import * as sqliteApp from '../db/schema/sqlite/app';
+import { isAgeWrapped } from '../cipher/age-form';
+import { DESK_KEY_RECORD } from '../cipher/desk-key';
 
 /**
- * Whether a person's Desk has a key of its own (DESIGN.md §9.1), as the server knows it: `none`, `moving` or `personal`, the age **public** key the list
- * keys are wrapped to, and whether the person has been offered and chose. **The secret is never here, and the server cannot check that a recipient is the
- * one for the key a person saved** (it has no way to): what it does is hold it, and keep a Desk from being offered a key twice. Setting one up is
- * **one way**: a Desk that has a key does not go back to plain (a person who wants that exports and starts again, §9.1).
+ * How a person's Desk is stored (DESIGN.md §9, RFC 0001 §3.2, §7), as the server knows it: `none` (plain, from before task 20.3), `moving` (being sealed in
+ * the browser) or `personal` (sealed, and the server refuses a plain field). **Every Desk moves to `personal`:** the first device that opens the person's app
+ * key makes their Desk key, which the server keeps **wrapped under the app key** (`deskKey`) and cannot open, and seals what is plain. `recipient` is the age
+ * public key a Desk of the old kind was sealed to, while list keys are still wrapped to it. **No secret is ever here.** One way: a Desk does not go back.
  */
 export type EncryptionMode = 'none' | 'moving' | 'personal';
 
 export interface EncryptionState {
   readonly mode: EncryptionMode;
+  /** The age public key a Desk of the old kind was sealed to, while some of its list keys still are. */
   readonly recipient: string | null;
-  /** Whether the person has chosen (a key made, a key brought, or Skip), so that they are not asked again. */
-  readonly offered: boolean;
+  /** The Desk key, wrapped under the app key, once a device has made it. */
+  readonly deskKey: string | null;
 }
 
 const table = (database: Database) =>
@@ -28,9 +31,6 @@ const table = (database: Database) =>
 const isMode = (value: unknown): value is EncryptionMode =>
   value === 'none' || value === 'moving' || value === 'personal';
 
-/** An age X25519 recipient: `age1` and 58 characters of the bech32 alphabet. The checksum is not checked here, since the browser made it. */
-export const RECIPIENT = /^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$/;
-
 export async function readEncryption(
   database: Database,
   accountId: string,
@@ -38,15 +38,15 @@ export async function readEncryption(
   const row = await dbGet<{
     mode: string;
     recipient: string | null;
-    offeredAt: number | string | null;
+    deskKey: string | null;
   }>(
     database,
-    sql`SELECT encryption AS mode, recipient, key_offered_at AS "offeredAt" FROM ${table(database)} WHERE account_id = ${accountId}`,
+    sql`SELECT encryption AS mode, recipient, desk_key AS "deskKey" FROM ${table(database)} WHERE account_id = ${accountId}`,
   );
   return {
     mode: row && isMode(row.mode) ? row.mode : 'none',
     recipient: row?.recipient ?? null,
-    offered: row?.offeredAt != null,
+    deskKey: row?.deskKey ?? null,
   };
 }
 
@@ -59,82 +59,76 @@ async function ensureRow(database: Database, accountId: string, now: number): Pr
   );
 }
 
-export type SetupResult =
+export type KeepResult =
   | { readonly ok: true; readonly state: EncryptionState }
-  /** The recipient is not an age public key. */
+  /** Not a wrapped Desk key. */
   | { readonly ok: false; readonly reason: 'invalid' }
-  /** This Desk already has a key (the same recipient again is let through, so that a request repeated is not an error). */
-  | { readonly ok: false; readonly reason: 'already' };
+  /** Another device made the Desk key first: this is the one to use. */
+  | { readonly ok: false; readonly reason: 'already'; readonly state: EncryptionState };
 
 /**
- * Records that the Desk is to be sealed to `recipient`, from `none` and only from `none`: a conditional update, so that two devices setting up at once end
- * with one key and the other is told. Asking again with the recipient that is already set is the same success.
+ * Keeps the person's Desk key, wrapped under their app key, **once**: a conditional update, so that two devices that make one at once end with the first's,
+ * and the other is given it. A plain Desk starts to move (`none` to `moving`); a Desk of the old kind keeps its mode, and its list keys move to this key
+ * (`finishRewrap`). The same record again is the same success, so that a request repeated is no error.
  */
-export async function setUpPersonalKey(
+export async function keepDeskKey(
   database: Database,
   accountId: string,
-  recipient: string,
+  deskKey: string,
   now: number,
-): Promise<SetupResult> {
-  if (!RECIPIENT.test(recipient)) return { ok: false, reason: 'invalid' };
-  await ensureRow(database, accountId, now);
-  const won = await dbAll<{ id: string }>(
-    database,
-    sql`UPDATE ${table(database)} SET encryption = 'personal', recipient = ${recipient}, key_offered_at = ${now}
-        WHERE account_id = ${accountId} AND encryption = 'none' RETURNING account_id AS id`,
-  );
-  const state = await readEncryption(database, accountId);
-  if (won.length > 0 || (state.mode === 'personal' && state.recipient === recipient))
-    return { ok: true, state };
-  return { ok: false, reason: 'already' };
-}
-
-/** Records that the person chose to keep the Desk plain, once. Their Desk stays plain, and Settings > Data can still turn a key on (§9.3). */
-export async function skipKeyOffer(
-  database: Database,
-  accountId: string,
-  now: number,
-): Promise<EncryptionState> {
+): Promise<KeepResult> {
+  if (!DESK_KEY_RECORD.test(deskKey)) return { ok: false, reason: 'invalid' };
   await ensureRow(database, accountId, now);
   await dbAll(
     database,
-    sql`UPDATE ${table(database)} SET key_offered_at = ${now}
-        WHERE account_id = ${accountId} AND key_offered_at IS NULL RETURNING account_id`,
+    sql`UPDATE ${table(database)}
+        SET desk_key = ${deskKey}, encryption = CASE WHEN encryption = 'none' THEN 'moving' ELSE encryption END
+        WHERE account_id = ${accountId} AND desk_key IS NULL RETURNING account_id`,
   );
-  return readEncryption(database, accountId);
+  const state = await readEncryption(database, accountId);
+  return state.deskKey === deskKey ? { ok: true, state } : { ok: false, reason: 'already', state };
+}
+
+/** How many of the account's lists still have their key in the old form, wrapped to an age key. */
+export async function ageKeysRemaining(database: Database, accountId: string): Promise<number> {
+  const rows = await dbAll<{ fields: string }>(
+    database,
+    sql`SELECT fields FROM ${tableOf(database, 'desk_list')} WHERE owner_id = ${accountId}`,
+  );
+  let count = 0;
+  for (const row of rows) {
+    const decoded = decodeFields(row.fields);
+    const key = decoded.ok ? decoded.value.key : undefined;
+    if (key && 'v' in key && typeof key.v === 'string' && isAgeWrapped(key.v)) count += 1;
+  }
+  return count;
+}
+
+export type RewrapResult =
+  | { readonly ok: true; readonly state: EncryptionState }
+  | { readonly ok: false; readonly reason: 'no_desk_key' }
+  | { readonly ok: false; readonly reason: 'age_remains'; readonly remaining: number };
+
+/**
+ * A Desk of the old kind is off its age key (RFC 0001 §7.2): once it has a Desk key and none of its lists' keys is wrapped to the age key any more, the
+ * recipient is cleared, and from then on the server refuses a list key in the old form for the account. Asked again when it is done, it is the same success.
+ */
+export async function finishRewrap(database: Database, accountId: string): Promise<RewrapResult> {
+  const before = await readEncryption(database, accountId);
+  if (before.deskKey === null) return { ok: false, reason: 'no_desk_key' };
+  if (before.recipient === null) return { ok: true, state: before };
+  const remaining = await ageKeysRemaining(database, accountId);
+  if (remaining > 0) return { ok: false, reason: 'age_remains', remaining };
+  await dbAll(
+    database,
+    sql`UPDATE ${table(database)} SET recipient = NULL WHERE account_id = ${accountId} RETURNING account_id`,
+  );
+  return { ok: true, state: await readEncryption(database, accountId) };
 }
 
 /** What the sync endpoint takes of an account in this mode (DESIGN.md §9.4): an account with a key of its own sends no plain content, and one being moved to it sends both. */
 export const plainFor = (mode: EncryptionMode): 'check' | 'refuse' =>
   mode === 'personal' ? 'refuse' : 'check';
-
-export type MoveResult =
-  | { readonly ok: true; readonly state: EncryptionState }
-  | { readonly ok: false; readonly reason: 'invalid' | 'already' };
-
-/**
- * A Desk that has things in it starts to move to a key of its own (DESIGN.md §9.3): `none` to `moving`, by a conditional update, with the public key. From
- * then until it is finished the server takes plain content and ciphertext alike, so that a device that has not heard can still be heard; the browser that has
- * the key seals everything it finds in the clear. The same key again is the same success, so that a request repeated, or a device that came back, is no error.
- */
-export async function beginMove(
-  database: Database,
-  accountId: string,
-  recipient: string,
-  now: number,
-): Promise<MoveResult> {
-  if (!RECIPIENT.test(recipient)) return { ok: false, reason: 'invalid' };
-  await ensureRow(database, accountId, now);
-  const won = await dbAll<{ id: string }>(
-    database,
-    sql`UPDATE ${table(database)} SET encryption = 'moving', recipient = ${recipient}, key_offered_at = ${now}
-        WHERE account_id = ${accountId} AND encryption = 'none' RETURNING account_id AS id`,
-  );
-  const state = await readEncryption(database, accountId);
-  if (won.length > 0 || (state.mode !== 'none' && state.recipient === recipient))
-    return { ok: true, state };
-  return { ok: false, reason: 'already' };
-}
 
 /** Whether a field is content (and so is sealed) rather than structure the server reads. */
 const isContent = (name: string, tableName: (typeof TABLES)[number]) =>

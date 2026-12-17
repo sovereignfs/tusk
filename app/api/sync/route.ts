@@ -12,12 +12,14 @@ export const dynamic = 'force-dynamic';
 
 export const POST = accountRoute(async ({ request, accountId }) => {
   const database = await getDatabase();
-  // An account with a key of its own sends no plain content, and none is kept (DESIGN.md §9.4). One being moved sends both, until it is done.
-  const { mode } = await readEncryption(database, accountId);
+  // A sealed account sends no plain content, and none is kept (DESIGN.md §9.4). One being moved sends both, until it is done. A list key
+  // in the old form comes only from a Desk still moving off its age key (RFC 0001 §7.2).
+  const { mode, recipient } = await readEncryption(database, accountId);
   const operator = operatorOf(getConfig());
   return syncResponse(request, accountId, {
     database,
     plain: plainFor(mode),
+    ageKeys: recipient !== null,
     ...(operator ? { operator } : {}),
     limiter: new RateLimiter(database),
     now: Date.now,

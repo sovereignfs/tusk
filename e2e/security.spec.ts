@@ -59,7 +59,7 @@ test('an authenticator app is set up, asked for at sign-in, replaced by a backup
   browserName,
 }) => {
   test.setTimeout(150_000);
-  await ensureAccount(page, { skipKeyOffer: false });
+  await ensureAccount(page);
   await trySignIn(page, EMAIL, PASSWORD);
   await expect(page.getByRole('button', { name: 'User menu' })).toBeVisible();
   // The second step is turned on only for a confirmed address (auth.md §4), and this instance sends no mail: Settings says so, and the

@@ -44,7 +44,7 @@ interface Status {
 
 /**
  * Settings, Data, Backup to git (DESIGN.md §21). **It says plainly what will be sent and where,** before it asks for anything: the file is plain text on
- * GitHub's servers (unless the Desk has a personal key), so only a private repository is accepted. The token is typed into a field that is cleared the moment
+ * GitHub's servers (all but a sealed Desk), so only a private repository is accepted. The token is typed into a field that is cleared the moment
  * it has been sent, is in one request, and is never shown again; every refusal is a sentence of the server's saying what to do. Without an instance key it says
  * why connecting is not offered. Disconnecting deletes the connection and the saved token and does not touch the repository.
  */
@@ -186,9 +186,9 @@ export function BackupSection() {
       <h2>Backup to git</h2>
       <p>
         Tusk can save a copy of your Desk and the workspaces you own to a repository of yours, as a
-        new file each time, under <code>tusk/</code>. The file is plain text: unless your Desk has a
-        key of its own, anyone who can read the repository can read it, and GitHub&rsquo;s servers
-        hold it. So only a <strong>private</strong> repository can be connected, and it is checked
+        new file each time, under <code>tusk/</code>. Your Desk is sealed in it, but your boards are
+        plain text: anyone who can read the repository can read them, and GitHub&rsquo;s servers
+        hold them. So only a <strong>private</strong> repository can be connected, and it is checked
         again each time. Disconnecting deletes the saved token and leaves the repository alone.
       </p>
       {unreachable ? <p className={styles.muted}>This needs a connection.</p> : null}
@@ -279,15 +279,15 @@ export function BackupSection() {
           ) : null}
           {key.moving ? (
             <p className={styles.hint}>
-              Your Desk is being sealed with your key. Backups wait until that is finished, so that
-              no file has some of it in the clear.
+              Your Desk is being sealed with your Tusk key. Backups wait until that is finished, so
+              that no file has some of it in the clear.
             </p>
           ) : null}
           {key.sealed && !key.moving && status.connection.keyConfirmedAt === null ? (
             <Alert variant="warning">
-              Your Desk now has a key of its own. Backups carry on with the Desk sealed (the file
-              holds it as ciphertext, and restoring it needs your key), but the files already in
-              your repository are plain text and stay readable there.
+              Your Desk is now sealed with your Tusk key. Backups carry on with the Desk sealed (the
+              file holds it as ciphertext, and restoring it needs your Tusk key), but the files
+              already in your repository are plain text and stay readable there.
               <div className={styles.row}>
                 <Button size="sm" disabled={working} onClick={() => void confirmKey()}>
                   I know, carry on

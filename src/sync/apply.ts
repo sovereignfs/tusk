@@ -17,6 +17,7 @@ import {
 } from './format';
 import { type Operator, sealDeskField } from '../crypto/operator';
 import { openStored } from './operator-fields';
+import { isAgeWrapped } from '../cipher/age-form';
 import { tableOf } from './tables';
 import { decodeFields, parseStructure } from './validate';
 
@@ -41,6 +42,11 @@ export interface ApplyOptions {
   now: number;
   /** `refuse` for an account with a key of its own, which sends no plain field (DESIGN.md §9.4). */
   plain?: 'check' | 'refuse';
+  /**
+   * Whether the account's Desk is still moving off an age key (RFC 0001 §7.2): only then is a list key in the old form taken, and only then may a list's key
+   * be changed, once, from the old form to one under the Desk key.
+   */
+  ageKeys?: boolean;
   /** The instance key when `TUSK_DB_ENCRYPTION=on` (§9.5): each field is stored sealed under it, and a ciphertext field of a personal key is refused. */
   operator?: Operator;
   /** Smaller limits for a test; the real ones are in `LIMITS`. */
@@ -196,6 +202,16 @@ async function applyChange(
   // Under the operator key the server seals what it can read, so a field a device sealed itself has no place (§9.5).
   if (options.operator && change.fields && Object.values(change.fields).some((f) => 'c' in f))
     throw new Refused('invalid');
+  // Nothing is wrapped to an age key any more: a list key in the old form comes only from a Desk still moving off one (RFC 0001 §7.2).
+  const sentKey = change.table === 'desk_list' ? change.fields?.key : undefined;
+  if (
+    sentKey &&
+    'v' in sentKey &&
+    typeof sentKey.v === 'string' &&
+    isAgeWrapped(sentKey.v) &&
+    !options.ageKeys
+  )
+    throw new Refused('invalid');
 
   // The row, if this account has it: found with the owner in the statement. A row of another account is, to this account, not there.
   const existing = await dbGet<{ deletedAt: number | string | null; fields: string }>(
@@ -213,12 +229,23 @@ async function applyChange(
     touched.created[table] += 1;
   } else {
     // A list's key is set once (DESIGN.md §9.2): everything sealed under it depends on it, so a change that would put another there is refused whole, and
-    // two devices that both start to seal a list leave it with the first one's, and the second's work is undone with it.
+    // two devices that both start to seal a list leave it with the first one's, and the second's work is undone with it. **The one change it may have** is
+    // from the old form to the Desk key's, while the Desk moves off its age key (RFC 0001 §7.2): the same key, wrapped again, so nothing sealed under it moves.
     if (change.table === 'desk_list' && change.fields && Object.hasOwn(change.fields, 'key')) {
       const have = decodeFields(existing.fields);
       const old = have.ok ? have.value.key : undefined;
       const sent = change.fields.key;
-      if (old && 'v' in old && !(sent && 'v' in sent && sent.v === old.v))
+      const rewrapped =
+        options.ageKeys === true &&
+        old !== undefined &&
+        'v' in old &&
+        typeof old.v === 'string' &&
+        isAgeWrapped(old.v) &&
+        sent !== undefined &&
+        'v' in sent &&
+        typeof sent.v === 'string' &&
+        !isAgeWrapped(sent.v);
+      if (old && 'v' in old && !rewrapped && !(sent && 'v' in sent && sent.v === old.v))
         throw new Refused('invalid');
     }
     await updateRow(

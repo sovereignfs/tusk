@@ -80,13 +80,12 @@ export const ROUTES: RouteRule[] = [
   { route: '/api/backup/run', methods: { POST: { kind: 'account' } } },
   // The person knows what stays readable after their Desk got a key (DESIGN.md §21.3).
   { route: '/api/backup/confirm-key', methods: { POST: { kind: 'account' } } },
-  // Whether the Desk has a key of its own, setting one up, and skipping the offer (DESIGN.md §9.1): the account is the session's and only a public key is held.
+  // How the Desk is stored, and keeping its Desk key (RFC 0001 §3.2): the account is the session's, and the key is held wrapped under the app key.
   { route: '/api/encryption', methods: { GET: { kind: 'account' } } },
-  { route: '/api/encryption/setup', methods: { POST: { kind: 'account' } } },
-  { route: '/api/encryption/skip', methods: { POST: { kind: 'account' } } },
-  // Moving a Desk with things in it to a key of its own (DESIGN.md §9.3).
+  // Moving a plain Desk, and a Desk of the old kind, to the Desk key (RFC 0001 §7.1, §7.2).
   { route: '/api/encryption/begin', methods: { POST: { kind: 'account' } } },
   { route: '/api/encryption/finish', methods: { POST: { kind: 'account' } } },
+  { route: '/api/encryption/rewrapped', methods: { POST: { kind: 'account' } } },
   // Deleting the account (DESIGN.md §22): what it would do, and doing it with the password; the account is the session's.
   {
     route: '/api/account/delete',

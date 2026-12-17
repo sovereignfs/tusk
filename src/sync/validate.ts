@@ -76,12 +76,15 @@ interface FieldSpec {
 const ruleText: Parser<Scalar> = (value) =>
   typeof value === 'string' && isRule(value) ? ok(value) : no('not a repeat rule');
 
-/** The text of a wrapped list key: base64url, and short. It is the one field that is never ciphertext. */
+/**
+ * The text of a wrapped list key: base64url, and short. It is the one field that is never ciphertext. A key wrapped under the Desk key is 82 characters
+ * (`src/cipher/list-key.ts`); one in the old form, an age file, is longer, and is taken only from an account whose Desk is still moving off its age key,
+ * which `apply.ts` decides (RFC 0001 §7.2).
+ */
 const WRAPPED_KEY_CHARS = 600;
 const wrappedKey: Parser<Scalar> = (value) =>
   typeof value === 'string' &&
-  value.length >= 100 &&
-  value.length <= WRAPPED_KEY_CHARS &&
+  (value.length === 82 || (value.length >= 100 && value.length <= WRAPPED_KEY_CHARS)) &&
   /^[A-Za-z0-9_-]+$/.test(value)
     ? ok(value)
     : no('not a wrapped key');

@@ -27,6 +27,8 @@ export interface SyncDeps {
   now(): number;
   /** `refuse` for an account with a key of its own (§9.4); the route reads which it is. */
   plain?: 'check' | 'refuse';
+  /** Whether the account's Desk is still moving off an age key (RFC 0001 §7.2), which `apply.ts` takes list keys in the old form from. */
+  ageKeys?: boolean;
   /** The instance key when `TUSK_DB_ENCRYPTION=on` (§9.5). */
   operator?: Operator;
   /** Smaller limits for a test. */
@@ -126,6 +128,7 @@ export async function handleSync(
     const applied = await applyMutation(deps.database, accountId, parsed.value, {
       now: deps.now(),
       ...(deps.plain ? { plain: deps.plain } : {}),
+      ...(deps.ageKeys ? { ageKeys: true } : {}),
       ...(deps.operator ? { operator: deps.operator } : {}),
       ...(deps.limits ? { limits: deps.limits } : {}),
     });

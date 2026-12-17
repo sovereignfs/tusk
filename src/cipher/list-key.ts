@@ -1,55 +1,34 @@
-import * as age from 'age-encryption';
-import { fromBase64Url, toBase64Url } from './base64';
-import { CipherError } from './errors';
+import { aad, unwrapBytes, wrapBytes } from './wrap';
 
 /**
- * The key of a Desk list (DESIGN.md §9.2): 32 random bytes that encrypt the fields of the list's cards, **wrapped to the person's age recipient** so that the
- * server can keep it (`list_key`) and cannot open it. age is used for the wrapping alone; its overhead is too much to pay for every field.
+ * The key of a Desk list (DESIGN.md §9.2, RFC 0001 §3.2): 32 random bytes that encrypt the fields of the list's cards, **wrapped under the person's Desk key**
+ * (`desk-key.ts`) with the list's id in the authenticated data, so that the server can keep it (the list's field `key`) and cannot open it, and cannot give
+ * one list's key to another. It syncs, is purged and comes back with the list. The form is `wrap.ts`'s, version 2 (an age file, the old form, is told apart by
+ * `isAgeWrapped`).
  */
 export const LIST_KEY_BYTES = 32;
+const VERSION = 2;
 
 export function newListKey(): Uint8Array<ArrayBuffer> {
   return crypto.getRandomValues(new Uint8Array(LIST_KEY_BYTES));
 }
 
-/** A list key wrapped to `recipient`, as base64url text (an age file). Anyone with the recipient can wrap; only the identity can open. */
-export async function wrapListKey(
+const bound = (listId: string) => aad(['tusk-list-key', 1, listId]);
+
+/** A list key wrapped under the Desk key, for the list `listId`. */
+export function wrapListKey(
   listKey: Uint8Array<ArrayBuffer>,
-  recipient: string,
+  deskKey: CryptoKey,
+  listId: string,
 ): Promise<string> {
-  if (listKey.length !== LIST_KEY_BYTES) throw new CipherError('malformed');
-  const encrypter = new age.Encrypter();
-  encrypter.addRecipient(recipient);
-  return toBase64Url(await encrypter.encrypt(listKey));
+  return wrapBytes(VERSION, listKey, deskKey, bound(listId));
 }
 
-/**
- * The list key inside `wrapped`. **A key that is not the one it was wrapped to is `wrong_key`,** which is told apart from a value that is not a wrapped
- * key at all (`malformed`), so that a person who gave the wrong key is not told that their data is damaged.
- */
-export async function unwrapListKey(
+/** The list key inside `wrapped`. `wrong_key` for a Desk key that is not the one, or a list that is not the one; `malformed` for what is not a list key. */
+export function unwrapListKey(
   wrapped: string,
-  identity: string | CryptoKey,
+  deskKey: CryptoKey,
+  listId: string,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  const bytes = fromBase64Url(wrapped);
-  if (!bytes) throw new CipherError('malformed');
-  const decrypter = new age.Decrypter();
-  try {
-    decrypter.addIdentity(identity);
-  } catch {
-    throw new CipherError('wrong_key');
-  }
-  let key: Uint8Array;
-  try {
-    key = await decrypter.decrypt(bytes);
-  } catch (error) {
-    // The library says that no identity matched in words; that is the one case that is the key's and not the value's.
-    throw new CipherError(
-      error instanceof Error && /no identity matched/i.test(error.message)
-        ? 'wrong_key'
-        : 'malformed',
-    );
-  }
-  if (key.length !== LIST_KEY_BYTES) throw new CipherError('malformed');
-  return Uint8Array.from(key);
+  return unwrapBytes(VERSION, wrapped, LIST_KEY_BYTES, deskKey, bound(listId));
 }

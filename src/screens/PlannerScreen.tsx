@@ -283,8 +283,8 @@ export function PlannerScreen() {
         ) : null}
         {key.status === 'locked' ? (
           <Alert variant="info">
-            Your Desk is sealed and locked, so only the cards assigned to you on boards are shown.{' '}
-            <Link href="/desk">Unlock it on the Desk</Link>.
+            Your Desk is sealed and does not open on this device yet, so only the cards assigned to
+            you on boards are shown. It opens once Tusk is unlocked.
           </Alert>
         ) : null}
         {!ground ? (

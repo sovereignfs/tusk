@@ -32,10 +32,18 @@ export const accountSettings = sqliteTable('account_settings', {
    * which the server never has). One way: it does not go back.
    */
   encryption: text('encryption').notNull().default('none'),
-  /** The age public key (`age1…`) the Desk's list keys are wrapped to; null unless `encryption` is not `none`. The secret is never here. */
+  /**
+   * The age public key (`age1…`) a Desk of the old kind was sealed to (RFC 0001 §7.2): set while some of its list keys are still wrapped to it, and cleared
+   * once they are all under the Desk key. Nothing is sealed to it any more. The secret is never here.
+   */
   recipient: text('recipient'),
-  /** When the person was offered a key and chose (made one, brought one or skipped), so that the offer is made once. Null until they have. */
+  /** When the person was offered an age key and chose, before task 20.3. Read by nothing now; kept because a released column is not dropped by hand. */
   keyOfferedAt: epochMs('key_offered_at'),
+  /**
+   * The person's Desk key (RFC 0001 §3.2, task 20.3), **wrapped under their app key**, which the server never holds: what a device opens to read the Desk.
+   * Set once, by the first device that makes it, and never changed. Null until then.
+   */
+  deskKey: text('desk_key'),
   /** The daily brief (DESIGN.md §25.2, task 8.5): sent once a day at `brief_at` in the person's zone, when it is on. */
   briefOn: bool('brief_on').notNull().default(false),
   /** When the brief is sent, `HH:MM` in the account's zone. */
