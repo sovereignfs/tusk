@@ -62,6 +62,7 @@ export function showing(
     case 'key.grant':
     case 'key.link':
     case 'key.unlink':
+    case 'key.rotate':
     case 'board.publish':
     case 'board.unpublish':
     case 'board.update':

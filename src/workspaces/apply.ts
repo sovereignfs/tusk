@@ -1127,7 +1127,8 @@ async function run(
     case 'key.keep':
     case 'key.grant':
     case 'key.link':
-    case 'key.unlink': {
+    case 'key.unlink':
+    case 'key.rotate': {
       const out = await applyKeyOp(tx, accountId, request, now);
       if (typeof out === 'string') throw new Refused(out);
       return out;

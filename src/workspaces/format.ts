@@ -68,6 +68,7 @@ export const OPS = [
   'key.grant',
   'key.link',
   'key.unlink',
+  'key.rotate',
 ] as const;
 export type OpName = (typeof OPS)[number];
 
@@ -277,6 +278,14 @@ export type Op =
       readonly scope: KeyScope;
       readonly scopeId: string;
       readonly accountId: string;
+    }
+  | {
+      /** A new epoch (task 20.4 slice (d)): `epoch` the next, `record` the holder's keyring with it, which takes the key from those who stopped reading. */
+      readonly op: 'key.rotate';
+      readonly scope: KeyScope;
+      readonly scopeId: string;
+      readonly epoch: number;
+      readonly record: string;
     };
 
 export type Visibility = 'public' | 'private';

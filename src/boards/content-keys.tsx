@@ -150,6 +150,19 @@ export function ContentKeysProvider({
     [accountId, appKey],
   );
 
+  const rotate = useCallback(
+    async (scope: KeyScope, scopeId: string, ring: Keyring): Promise<boolean> => {
+      if (!appKey) return false;
+      const epoch = latestEpoch(ring);
+      const record = await wrapKeyring(ring, appKey, { accountId, scope, scopeId });
+      if (!(await sendOp({ op: 'key.rotate', scope, scopeId, epoch, record }))) return false;
+      rings.current.set(at(scope, scopeId), ring);
+      setVersion((n) => n + 1);
+      return true;
+    },
+    [accountId, appKey],
+  );
+
   // Keys handed on, and taken, in the background, in both modes, once the records are read (`hand-on.ts`). One pass at a time.
   useEffect(() => {
     if (!appKey || !sharing || !ready) return undefined;
@@ -164,6 +177,7 @@ export function ContentKeysProvider({
         fetch: (input, init) => fetch(input, init),
         ringOf: (scope, scopeId) => rings.current.get(at(scope, scopeId)),
         keep,
+        rotate,
         send: sendOp,
       })
         .catch(() => undefined)
@@ -178,7 +192,7 @@ export function ContentKeysProvider({
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', pass);
     };
-  }, [accountId, appKey, keep, ready, sharing]);
+  }, [accountId, appKey, keep, ready, rotate, sharing]);
 
   const value = useMemo(
     () => ({

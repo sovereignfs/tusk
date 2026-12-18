@@ -197,6 +197,18 @@ core in suite mode, from the vault standalone, where someone else's answer is th
 (`useAppKey().sharing`; standalone, `appKeys` at the page's own address, never asked for a key), and the background pass runs in both. Tested with real
 keys and no core. The link's table and operations from part 1 stay, unused, for a link to be offered later to someone who does not trust the server.
 
+**Slice (d), done as:** **a container needs a new epoch exactly when its key is with someone who can no longer read it**: a record, a grant or a link of
+an account that is not among its readers (`heldByFormer` in `can.ts`, over `readers`, the one rule of who reads what, which `waitingFor` uses too). Being
+removed or leaving, a board made private, an owner made a member: each is caught by what it leaves behind rather than by a list of operations, and so is
+any added later. Someone whose account is deleted leaves no record behind, and their app key is deleted with it, so nothing is left to protect.
+`GET /api/keys/content` gives a holder of the current epoch who still reads what needs one (`rekey`, `needingNewEpoch`); the background pass makes it
+first (`nextEpoch`, `key.rotate`), and then hands it on in the same pass. `key.rotate` moves the container on one epoch only from the one the caller
+holds and only while a former holder has its key, conditionally, so two holders at once make it once and the second is handed it; it deletes every
+record, grant and link of someone who no longer reads the container, and every grant and link left under the old epoch. Rows keep their epoch, and a
+write under an older one is refused as stale until the writer's Tusk is handed the new one. In the role matrix; tested on the statements and, with real
+keys, a removal end to end. **Left out:** the removing dialog does not yet say that what the removed person already read stays theirs (RFC §3.3); and a
+board's writes between the removal and the next pass of a holder are sealed under the old epoch.
+
 #### 📋 20.5 — Publishing, export, import and backup
 
 **Goal:** the features that read content on the server do it in the browser.

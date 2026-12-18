@@ -2,7 +2,14 @@ import { createHash } from 'node:crypto';
 import { type SQL, sql } from 'drizzle-orm';
 import type { Database } from '../db/client';
 import { dbAll, dbGet } from '../db/exec';
-import { boardsAdministeredBy, boardsVisibleTo, workspacesOf, workspacesOwnedBy } from './can';
+import {
+  boardsAdministeredBy,
+  boardsVisibleTo,
+  heldByFormer,
+  readers,
+  workspacesOf,
+  workspacesOwnedBy,
+} from './can';
 import type { OpRefusal, OpRequest, OpRows } from './format';
 import type { KeyScope } from './keys';
 import { tablesOf } from './tables';
@@ -14,7 +21,11 @@ import { tablesOf } from './tables';
  *
  * - `key.keep`: anyone who can read a sealed container keeps their own record of it, and what was waiting for them there (a grant, a link) goes;
  * - `key.grant`, `key.link`: a holder of a record who can read the container, for someone else who can read it, under the container's current epoch;
- * - `key.unlink`: whoever made the link, or someone who administers the container.
+ * - `key.unlink`: whoever made the link, or someone who administers the container;
+ * - `key.rotate` (slice (d)): a holder of the current epoch who can read the container, when its key is with someone who no longer can, makes the next
+ *   epoch: the container moves to it, the holder keeps their record of it, and every record, grant and link of someone who no longer reads it goes. The
+ *   others who read it are then waiting for it, and are handed it as anyone added is. Rows keep the epoch they were sealed under, and a write under an
+ *   older one is refused as stale (`content-check.ts`).
  *
  * A link is kept by the hash of its token, for seven days, and replaces any earlier link to the same person for the same container.
  */
@@ -23,7 +34,10 @@ const DAY_MS = 86_400_000;
 
 export const tokenHash = (token: string) => createHash('sha256').update(token).digest('base64url');
 
-type KeyOp = Extract<OpRequest, { op: 'key.keep' | 'key.grant' | 'key.link' | 'key.unlink' }>;
+type KeyOp = Extract<
+  OpRequest,
+  { op: 'key.keep' | 'key.grant' | 'key.link' | 'key.unlink' | 'key.rotate' }
+>;
 
 /** Whether `who` can read the container: a workspace they are in, a board they see. */
 export function reaches(tx: Database, scope: KeyScope, scopeId: string, who: string): SQL {
@@ -62,6 +76,52 @@ export async function applyKeyOp(
             AND (created_by = ${accountId} OR ${administers}) RETURNING 1 AS one`,
     );
     return gone.length === 0 ? 'not_found' : {};
+  }
+
+  if (request.op === 'key.rotate') {
+    // The container moves on one epoch, only from the one the caller holds, and only while someone who stopped reading still has its key.
+    const moved = await dbAll(
+      tx,
+      sql`UPDATE ${container} SET key_epoch = ${request.epoch}
+          WHERE id = ${scopeId} AND key_epoch = ${request.epoch - 1} AND ${reaches(tx, scope, scopeId, accountId)}
+            AND EXISTS (SELECT 1 FROM ${t.contentKey} WHERE scope = ${scope} AND scope_id = ${scopeId} AND account_id = ${accountId}
+                          AND epoch = ${request.epoch - 1})
+            AND ${heldByFormer(tx, scope, scopeId)}
+          RETURNING id`,
+    );
+    if (moved.length === 0) {
+      // Why not, for the browser: another holder moved it first (stale), nothing to move (invalid), or not the caller's to move (not there).
+      const found = await dbGet<{ epoch: number | string | null; holds: number | string | null }>(
+        tx,
+        sql`SELECT key_epoch AS epoch,
+              (SELECT epoch FROM ${t.contentKey} WHERE scope = ${scope} AND scope_id = ${scopeId} AND account_id = ${accountId}) AS holds
+            FROM ${container} WHERE id = ${scopeId} AND ${reaches(tx, scope, scopeId, accountId)}`,
+      );
+      if (!found || found.holds === null) return 'not_found';
+      const epoch = epochOf(found.epoch);
+      if (epoch === null) return 'invalid';
+      return request.epoch <= epoch ? 'stale' : 'invalid';
+    }
+    await dbAll(
+      tx,
+      sql`UPDATE ${t.contentKey} SET epoch = ${request.epoch}, record = ${request.record}, updated_at = ${now}
+          WHERE scope = ${scope} AND scope_id = ${scopeId} AND account_id = ${accountId} RETURNING account_id`,
+    );
+    const readable = readers(tx);
+    for (const table of [t.contentKey, t.contentGrant, t.contentLink])
+      await dbAll(
+        tx,
+        sql`DELETE FROM ${table} WHERE scope = ${scope} AND scope_id = ${scopeId}
+              AND NOT EXISTS (SELECT 1 FROM ${readable} r WHERE r.scope = ${scope} AND r.scope_id = ${scopeId} AND r.account_id = ${table}.account_id)
+            RETURNING 1 AS one`,
+      );
+    // What was waiting under the old epoch is of no use now: the ones it was for are waiting for the new one.
+    for (const table of [t.contentGrant, t.contentLink])
+      await dbAll(
+        tx,
+        sql`DELETE FROM ${table} WHERE scope = ${scope} AND scope_id = ${scopeId} AND epoch < ${request.epoch} RETURNING 1 AS one`,
+      );
+    return {};
   }
 
   if (request.op === 'key.keep') {

@@ -167,7 +167,8 @@ The key source is decided **per account, by how it signs in**, which in two excl
 - **Giving a key to someone else** is `share({ documentKey, documentId, to, identity })` after `checkPerson` has checked their keys (§3.4); the
   receiver's device opens it with `openShared` and stores it again as a record of its own. Until then the share waits in `content_key_pending`.
 - **A key epoch.** Removing someone, someone leaving, or a board made private makes a new key at the next write by a remaining holder's device,
-  given only to those who still read. Rows keep the epoch they were written under; the server refuses a write under an epoch the key has moved past.
+  given only to those who still read. (Built in task 20.4 slice (d) a little differently: at the next background pass of a remaining holder's Tusk,
+  whenever a key is with someone who can no longer read it, whatever made them stop.) Rows keep the epoch they were written under; the server refuses a write under an epoch the key has moved past.
   What the removed person already read stays theirs, and the dialog that removes says so.
 - **The server never sees a workspace or board key.** It stores records it cannot open.
 

@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { Database } from '../db/client';
 import { dbAll, dbGet } from '../db/exec';
-import { boardsVisibleTo, workspacesOf } from './can';
+import { boardsVisibleTo, heldByFormer, readers, workspacesOf } from './can';
 import { TOKEN_PATTERN } from './format';
 import { tokenHash } from './key-ops';
 import type { KeyScope } from './keys';
@@ -92,12 +92,7 @@ export async function waitingFor(
 ): Promise<Waiting[]> {
   const t = tablesOf(database);
   // Who can read each container: a workspace's members; a board's members, every member of its workspace if it is public, and its workspace's owners.
-  const readers = sql`(
-    SELECT 'workspace' AS scope, workspace_id AS scope_id, account_id FROM ${t.workspaceMember}
-    UNION SELECT 'board', board_id, account_id FROM ${t.boardMember}
-    UNION SELECT 'board', b.id, wm.account_id FROM ${t.board} b JOIN ${t.workspaceMember} wm ON wm.workspace_id = b.workspace_id
-          WHERE b.visibility = 'public' OR wm.role = 'owner'
-  )`;
+  const readable = readers(database);
   const sealed = sql`(
     SELECT 'workspace' AS scope, id, key_epoch FROM ${t.workspace} WHERE key_epoch IS NOT NULL
     UNION SELECT 'board', id, key_epoch FROM ${t.board} WHERE key_epoch IS NOT NULL
@@ -105,7 +100,7 @@ export async function waitingFor(
   const rows = await dbAll<{ scope: string; scope_id: string; account_id: string }>(
     database,
     sql`SELECT r.scope AS scope, r.scope_id AS scope_id, r.account_id AS account_id
-        FROM ${readers} r
+        FROM ${readable} r
         JOIN ${sealed} c ON c.scope = r.scope AND c.id = r.scope_id
         JOIN ${t.contentKey} mine ON mine.scope = r.scope AND mine.scope_id = r.scope_id AND mine.account_id = ${accountId}
         WHERE r.account_id <> ${accountId}
@@ -124,6 +119,41 @@ export async function waitingFor(
     scope: row.scope as KeyScope,
     scopeId: row.scope_id,
     accountId: row.account_id,
+  }));
+}
+
+/** A container whose key the caller holds, at its current epoch, and that needs a new one. */
+export interface Rekey {
+  readonly scope: KeyScope;
+  readonly scopeId: string;
+  /** Its current epoch: the new one is the next. */
+  readonly epoch: number;
+}
+
+/**
+ * **What needs a new epoch, that the caller can make** (task 20.4 slice (d)): each sealed workspace and board the caller can read and holds a record of at
+ * its current epoch, whose key is with someone who can no longer read it (`heldByFormer`): removed, left, a board made private, an owner made a member.
+ * The caller's browser makes the next epoch and keeps it (`key.rotate`), and the others who read are handed it as anyone added is.
+ */
+export async function needingNewEpoch(database: Database, accountId: string): Promise<Rekey[]> {
+  const t = tablesOf(database);
+  const rows = await dbAll<{ scope: string; scope_id: string; epoch: number | string }>(
+    database,
+    sql`SELECT 'workspace' AS scope, w.id AS scope_id, w.key_epoch AS epoch FROM ${t.workspace} w
+          JOIN ${t.contentKey} mine ON mine.scope = 'workspace' AND mine.scope_id = w.id AND mine.account_id = ${accountId}
+            AND mine.epoch = w.key_epoch
+          WHERE w.id IN ${workspacesOf(database, accountId)} AND ${heldByFormer(database, 'workspace', sql`w.id`)}
+        UNION ALL
+        SELECT 'board', b.id, b.key_epoch FROM ${t.board} b
+          JOIN ${t.contentKey} mine ON mine.scope = 'board' AND mine.scope_id = b.id AND mine.account_id = ${accountId}
+            AND mine.epoch = b.key_epoch
+          WHERE b.id IN ${boardsVisibleTo(database, accountId)} AND ${heldByFormer(database, 'board', sql`b.id`)}
+        ORDER BY 1, 2`,
+  );
+  return rows.map((row) => ({
+    scope: row.scope as KeyScope,
+    scopeId: row.scope_id,
+    epoch: Number(row.epoch),
   }));
 }
 
@@ -214,6 +244,7 @@ export async function getKeyRecords(
     grants: await grantsFor(database, accountId),
     waiting: await waitingFor(database, accountId, now),
     links: await linksMadeBy(database, accountId, now),
+    rekey: await needingNewEpoch(database, accountId),
   });
 }
 

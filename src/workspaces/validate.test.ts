@@ -67,6 +67,7 @@ describe('an operation', () => {
       'key.grant',
       'key.link',
       'key.unlink',
+      'key.rotate',
     ]);
   });
 

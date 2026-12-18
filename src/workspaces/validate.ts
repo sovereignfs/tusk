@@ -95,6 +95,7 @@ export const ARGUMENTS: Record<OpName, readonly string[]> = {
   'key.grant': ['scope', 'scopeId', 'accountId', 'epoch', 'record'],
   'key.link': ['scope', 'scopeId', 'accountId', 'token', 'epoch', 'record'],
   'key.unlink': ['scope', 'scopeId', 'accountId'],
+  'key.rotate': ['scope', 'scopeId', 'epoch', 'record'],
 };
 
 /** A comment is text with its line breaks, kept as written; a blank one is not a comment. */
@@ -635,13 +636,14 @@ export function parseOp(value: unknown): Parsed<OpRequest> {
     case 'key.keep':
     case 'key.grant':
     case 'key.link':
-    case 'key.unlink': {
+    case 'key.unlink':
+    case 'key.rotate': {
       if (value.scope !== 'workspace' && value.scope !== 'board') return no('scope: not a scope');
       const scopeId = uuid(value.scopeId);
       if (!scopeId.ok) return no('scopeId: not an id');
       const base = { opId: opId.value, scope: value.scope, scopeId: scopeId.value } as const;
       let accountId = '';
-      if (kind !== 'key.keep') {
+      if (kind !== 'key.keep' && kind !== 'key.rotate') {
         // An account is better-auth's user id, which is not a UUID: taken as the other operations take one.
         const parsed = text(1, 128)(value.accountId);
         if (!parsed.ok) return no('accountId: not an id');
@@ -654,7 +656,8 @@ export function parseOp(value: unknown): Parsed<OpRequest> {
       if (typeof value.record !== 'string' || !KEY_RECORD.test(value.record))
         return no('record: not a record');
       const record = value.record;
-      if (kind === 'key.keep') return { ok: true, value: { ...base, op: kind, epoch, record } };
+      if (kind === 'key.keep' || kind === 'key.rotate')
+        return { ok: true, value: { ...base, op: kind, epoch, record } };
       if (kind === 'key.grant')
         return { ok: true, value: { ...base, op: kind, accountId, epoch, record } };
       if (typeof value.token !== 'string' || !TOKEN_PATTERN.test(value.token))

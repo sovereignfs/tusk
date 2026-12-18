@@ -14,6 +14,7 @@ import {
   grantsFor,
   linksMadeBy,
   recordsOf,
+  needingNewEpoch,
   waitingFor,
 } from './key-records';
 import { dropExpiredLinks, tokenHash } from './key-ops';
@@ -219,7 +220,13 @@ describe(`who may call the route (${leg})`, () => {
     const ok = await get(t.request(t.ada, '/api/keys/content'));
     expect(ok.status).toBe(200);
     expect(ok.headers.get('cache-control')).toBe('no-store');
-    expect(await ok.json()).toEqual({ records: [], grants: [], waiting: [], links: [] });
+    expect(await ok.json()).toEqual({
+      records: [],
+      grants: [],
+      waiting: [],
+      links: [],
+      rekey: [],
+    });
   });
 
   it('gives a link only to the one it was made for, before it runs out: anyone else, any other token, no session, is the same 404', async () => {
@@ -412,5 +419,76 @@ describe(`keys handed on (${leg})`, () => {
         record: record('g'),
       }),
     ).toMatchObject({ status: 'refused', code: 'stale' });
+  });
+});
+
+describe(`a new epoch when someone stops reading (${leg})`, () => {
+  it('is asked of a holder once someone with the key can no longer read it, takes it from them alone, and is made once', async () => {
+    const world = await seedWorld(database);
+    const { board, contentKey, contentGrant } = tablesOf(database);
+    const b = world.boards.privateBoard;
+    const { owner, coOwner, boardMember } = world.accounts;
+    await dbAll(database, sql`UPDATE ${board} SET key_epoch = 1 WHERE id = ${b} RETURNING id`);
+    for (const who of [owner, coOwner, boardMember])
+      await dbAll(
+        database,
+        sql`INSERT INTO ${contentKey} (scope, scope_id, account_id, epoch, record, created_at, updated_at)
+            VALUES ('board', ${b}, ${who}, 1, ${record(who)}, ${NOW}, ${NOW}) RETURNING account_id`,
+      );
+    const run = (who: string, value: Record<string, unknown>) =>
+      applyOp(database, who, op(value), { now: NOW });
+    const rekey = async (who: string) =>
+      (await needingNewEpoch(database, who)).filter((each) => each.scopeId === b);
+    const rotate = (who: string, epoch: number) =>
+      run(who, {
+        op: 'key.rotate',
+        scope: 'board',
+        scopeId: b,
+        epoch,
+        record: record(`${who}${epoch}`),
+      });
+
+    // Everyone who holds it reads it: nothing to do, and nobody may move it on.
+    expect(await rekey(owner)).toEqual([]);
+    expect(await rotate(owner, 2)).toMatchObject({ status: 'refused', code: 'invalid' });
+
+    // The board member is removed: the key is with someone who no longer reads it.
+    expect(
+      await run(owner, { op: 'boardMember.remove', boardId: b, accountId: boardMember }),
+    ).toMatchObject({ status: 'applied' });
+    expect(await rekey(owner)).toEqual([{ scope: 'board', scopeId: b, epoch: 1 }]);
+    expect(await rekey(coOwner)).toEqual([{ scope: 'board', scopeId: b, epoch: 1 }]);
+    expect(await rekey(boardMember)).toEqual([]);
+    // A grant still waiting, under the old epoch, for someone who reads it.
+    await dbAll(
+      database,
+      sql`INSERT INTO ${contentGrant} (scope, scope_id, account_id, from_account_id, epoch, record, created_at)
+          VALUES ('board', ${b}, ${world.accounts.owner}, ${coOwner}, 1, ${record('g')}, ${NOW}) RETURNING account_id`,
+    );
+
+    // The owner's browser moves it on. The removed member's record goes, and so does what was waiting under the old epoch; the co-owner is waiting.
+    expect(await rotate(owner, 2)).toMatchObject({ status: 'applied' });
+    const held = await dbAll<{ account_id: string; epoch: number | string }>(
+      database,
+      sql`SELECT account_id, epoch FROM ${contentKey} WHERE scope_id = ${b} ORDER BY account_id`,
+    );
+    expect(held.map((row) => [row.account_id, Number(row.epoch)])).toEqual(
+      [
+        [owner, 2],
+        [coOwner, 1],
+      ].sort(),
+    );
+    expect(await grantsFor(database, owner)).toEqual([]);
+    expect(
+      (await waitingFor(database, owner, NOW))
+        .filter((each) => each.scopeId === b)
+        .map((each) => each.accountId),
+    ).toEqual([coOwner]);
+    expect(await rekey(owner)).toEqual([]);
+
+    // The co-owner's browser had the same idea a moment later: refused as stale, and it is handed the new epoch instead.
+    expect(await rotate(coOwner, 2)).toMatchObject({ status: 'refused', code: 'stale' });
+    // Someone who does not read it cannot move it on, whatever they hold.
+    expect(await rotate(boardMember, 3)).toMatchObject({ status: 'refused', code: 'not_found' });
   });
 });

@@ -519,6 +519,21 @@ const OPERATIONS: Row[] = [
     prepare: (w) => sealBoard(w, w.boards.privateBoard),
   },
   {
+    // A new epoch (slice (d)): every role holds a record of the private board, so those who cannot read it (the plain member, the outsider, the owner of
+    // another board) hold one they should not, and someone who reads it and holds the current epoch moves it on.
+    op: 'key.rotate',
+    build: (w) => ({
+      op: 'key.rotate',
+      scope: 'board',
+      scopeId: w.boards.privateBoard,
+      epoch: 2,
+      record: KEY,
+    }),
+    may: ['owner', 'coOwner', 'boardMember'],
+    otherwise: 'not_found',
+    prepare: (w) => sealBoard(w, w.boards.privateBoard),
+  },
+  {
     // A holder who can read it hands its keys to someone else who can: here the workspace's plain member, who reads the public board. Every role holds a
     // record, so that what decides is who can read it; the member is refused as their own recipient.
     op: 'key.grant',
