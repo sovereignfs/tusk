@@ -6,7 +6,7 @@ import { hasSealed, readSealed } from '../cipher/sealed-form';
 import type { BoardPart, TuskExport, WorkspacePart } from '../portability/format';
 import { write } from './activity';
 import { WORKSPACE_LIMITS } from './format';
-import { seal, sealText } from './content';
+
 import { tablesOf } from './tables';
 import { workspacesOf } from './can';
 
@@ -147,7 +147,7 @@ async function insertBoard(
   const run = (query: ReturnType<typeof sql>) => dbAll(tx, query);
   await run(
     sql`INSERT INTO ${t.board} (id, workspace_id, name, color, description, visibility, archived_at, version, key_epoch, created_by, created_at, updated_at)
-        VALUES (${boardId}, ${workspaceId}, ${sealText('board', boardId, 'name', board.name)}, ${board.color}, ${seal('board', boardId, 'description', board.description)}, ${board.visibility}, NULL, 1, ${sealed ? 1 : null}, ${accountId}, ${now}, ${now}) RETURNING id`,
+        VALUES (${boardId}, ${workspaceId}, ${board.name}, ${board.color}, ${board.description}, ${board.visibility}, NULL, 1, ${sealed ? 1 : null}, ${accountId}, ${now}, ${now}) RETURNING id`,
   );
   if (board.keyRecord !== undefined)
     await keepRecord(tx, 'board', boardId, accountId, board.keyRecord, now);
@@ -161,7 +161,7 @@ async function insertBoard(
     holdTo(sealed, label.name, at('label', id, 'name'));
     labelIds.set(label.id, id);
     await run(
-      sql`INSERT INTO ${t.label} (id, board_id, name, color, created_at) VALUES (${id}, ${boardId}, ${sealText('label', id, 'name', label.name)}, ${label.color}, ${now}) RETURNING id`,
+      sql`INSERT INTO ${t.label} (id, board_id, name, color, created_at) VALUES (${id}, ${boardId}, ${label.name}, ${label.color}, ${now}) RETURNING id`,
     );
   }
   const onBoard = new Set<string>([accountId]);
@@ -169,7 +169,7 @@ async function insertBoard(
     const listId = idOf(list.id);
     holdTo(sealed, list.name, at('board_list', listId, 'name'));
     await run(
-      sql`INSERT INTO ${t.boardList} (id, board_id, name, position, created_at, updated_at) VALUES (${listId}, ${boardId}, ${sealText('board_list', listId, 'name', list.name)}, ${list.position}, ${now}, ${now}) RETURNING id`,
+      sql`INSERT INTO ${t.boardList} (id, board_id, name, position, created_at, updated_at) VALUES (${listId}, ${boardId}, ${list.name}, ${list.position}, ${now}, ${now}) RETURNING id`,
     );
     for (const card of list.cards) {
       const cardId = idOf(card.id);
@@ -178,7 +178,7 @@ async function insertBoard(
       counts.cards += 1;
       await run(
         sql`INSERT INTO ${t.card} (id, board_id, list_id, title, description, due_date, due_time, due_end, position, archived_at, created_by, created_at, updated_at)
-            VALUES (${cardId}, ${boardId}, ${listId}, ${sealText('card', cardId, 'title', card.title)}, ${seal('card', cardId, 'description', card.description === '' ? null : card.description)}, ${card.dueDate}, ${card.dueTime}, ${card.dueEnd}, ${card.position},
+            VALUES (${cardId}, ${boardId}, ${listId}, ${card.title}, ${card.description === '' ? null : card.description}, ${card.dueDate}, ${card.dueTime}, ${card.dueEnd}, ${card.position},
                     ${card.archived ? now : null}, ${accountId}, ${now}, ${now}) RETURNING id`,
       );
       for (const label of card.labels) {
@@ -193,7 +193,7 @@ async function insertBoard(
         holdTo(sealed, item.title, at('checklist_item', itemId, 'title'));
         await run(
           sql`INSERT INTO ${t.checklistItem} (id, card_id, board_id, title, completed_at, position, created_at)
-              VALUES (${itemId}, ${cardId}, ${boardId}, ${sealText('checklist_item', itemId, 'title', item.title)}, ${item.completedAt}, ${item.position}, ${now}) RETURNING id`,
+              VALUES (${itemId}, ${cardId}, ${boardId}, ${item.title}, ${item.completedAt}, ${item.position}, ${now}) RETURNING id`,
         );
       }
       const assigned = new Set<string>();
@@ -321,7 +321,7 @@ export async function importWorkspaces(
         });
         await dbAll(
           tx,
-          sql`INSERT INTO ${t.workspace} (id, name, key_epoch, created_by, created_at, updated_at) VALUES (${id}, ${sealText('workspace', id, 'name', workspace.name)}, ${sealed ? 1 : null}, ${accountId}, ${now}, ${now}) RETURNING id`,
+          sql`INSERT INTO ${t.workspace} (id, name, key_epoch, created_by, created_at, updated_at) VALUES (${id}, ${workspace.name}, ${sealed ? 1 : null}, ${accountId}, ${now}, ${now}) RETURNING id`,
         );
         if (workspace.keyRecord !== undefined)
           await keepRecord(tx, 'workspace', id, accountId, workspace.keyRecord, now);

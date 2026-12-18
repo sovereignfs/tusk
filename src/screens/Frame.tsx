@@ -9,7 +9,6 @@ import { FirstList } from './FirstList';
 import { Sidebar } from './Sidebar';
 import { CardDetail } from './CardDetail';
 import { useKey } from './KeyContext';
-import { UnlockKey } from './UnlockKey';
 
 /**
  * Below the shell's header (DESIGN.md §17.4): a sidebar of 280px, the content, and a right sidebar of 360px **that is there only while a card is
@@ -42,10 +41,8 @@ export function Frame({ children }: { children: ReactNode }) {
   if (!inSettings && kept !== beside) setKept(beside);
   const withLists = inSettings ? kept : beside;
   // A sealed Desk whose key this device does not have shows nothing of itself (DESIGN.md §9.1): not its lists, not its cards, not a first list. Hidden too
-  // while its key is being looked for (what a device last knew is enough, and nothing blank is shown meanwhile), and while a Desk of the old kind waits for
-  // its old key.
-  const locked =
-    key.status === 'locked' || key.status === 'old-key' || (key.sealed && key.status === 'loading');
+  // while its key is being looked for (what a device last knew is enough, and nothing blank is shown meanwhile).
+  const locked = key.status === 'locked' || (key.sealed && key.status === 'loading');
 
   return (
     <>
@@ -72,9 +69,7 @@ export function Frame({ children }: { children: ReactNode }) {
             </p>
           ) : null}
           {locked && onDesk ? (
-            key.status === 'old-key' ? (
-              <UnlockKey />
-            ) : key.status === 'locked' ? (
+            key.status === 'locked' ? (
               // The app key's own prompt is above, when there is a network to open it with; offline there is nothing to ask, and this says why.
               <p role="status">Your Desk opens on this device once Tusk is unlocked.</p>
             ) : null

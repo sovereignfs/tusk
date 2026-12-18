@@ -2,7 +2,6 @@ import { createSovereign } from '@sovereignfs/sdk';
 import { authDirectory } from '../auth/directory';
 import { takeSnapshot } from '../backup/snapshot';
 import { getConfig } from '../config/current';
-import { operatorOf } from '../crypto/operator';
 import { getAuthStore, getDatabase } from '../db/boot';
 import { accountOfSub } from '../sovereign/identity';
 import type { TuskExport } from './format';
@@ -99,13 +98,11 @@ export async function answerCoreExport(request: Request): Promise<Response | und
       const authDatabase = await getAuthStore();
       const accountId = await accountOfSub(authDatabase, sub);
       if (!accountId) return;
-      const operator = operatorOf(config);
       const { file } = await takeSnapshot(
         await getDatabase(),
         authDirectory(authDatabase),
         accountId,
         new Date(),
-        ...(operator ? [operator] : []),
       );
       for (const each of fileRecords(file))
         await writer.addRecords(each.path, each.kind, [...each.records], {

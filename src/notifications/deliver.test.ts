@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { dbAll } from '../db/exec';
-import { sealText } from '../workspaces/content';
+
 import { tablesOf } from '../workspaces/tables';
 import { sealedFor } from '../workspaces/testing/sealed';
 import type { Database } from '../db/client';
@@ -108,7 +108,7 @@ describe(`a notice about something sealed (${leg})`, () => {
     for (const row of rows)
       await dbAll(
         database,
-        sql`UPDATE ${notice} SET details = ${sealText('notice', row.id, 'details', JSON.stringify({ title: name }))}
+        sql`UPDATE ${notice} SET details = ${JSON.stringify({ title: name })}
             WHERE id = ${row.id} RETURNING id`,
       );
     seen.length = 0;

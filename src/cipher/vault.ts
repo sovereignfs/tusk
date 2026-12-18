@@ -1,5 +1,4 @@
 import { type DBSchema, type IDBPDatabase, deleteDB, openDB } from 'idb';
-import { openIdentity } from './device';
 import { forgetWake } from '../reminders/wake';
 
 /**
@@ -9,14 +8,10 @@ import { forgetWake } from '../reminders/wake';
  * and never `localStorage`. A service worker is given the Desk's *list keys* only when the person chose a reminder that names a card on this device, in a place
  * of its own that this forgets with the key (`src/reminders/wake.ts`).
  *
- * **The age key an older version kept here is still read** (`loadLegacyIdentity`), for one release (RFC 0001 §7.2): a device that has it moves a Desk sealed
- * to it without asking the person for it. It is deleted once the Desk has moved, and with the rest at sign-out.
+ * An older version kept an age key here, in `identity`; it is no longer read (task 20.6), and what is left of it is deleted at sign-out.
  */
-type Legacy =
-  { kind: 'key'; key: CryptoKey } | { kind: 'sealed'; sealed: string; deviceKey: CryptoKey };
-
 interface VaultSchema extends DBSchema {
-  identity: { key: string; value: Legacy };
+  identity: { key: string; value: unknown };
   desk: { key: string; value: CryptoKey };
 }
 
@@ -48,34 +43,6 @@ export async function loadDeskKey(accountId: string): Promise<CryptoKey | undefi
     return key instanceof CryptoKey ? key : undefined;
   } catch {
     return undefined;
-  } finally {
-    db.close();
-  }
-}
-
-/** The age key an older version kept for the account, as what opens an old list key, or nothing. */
-export async function loadLegacyIdentity(
-  accountId: string,
-): Promise<string | CryptoKey | undefined> {
-  const db = await open();
-  try {
-    const record = await db.get('identity', accountId);
-    if (!record) return undefined;
-    if (record.kind === 'key') return record.key instanceof CryptoKey ? record.key : undefined;
-    if (!(record.deviceKey instanceof CryptoKey)) return undefined;
-    return await openIdentity(record.sealed, record.deviceKey);
-  } catch {
-    return undefined;
-  } finally {
-    db.close();
-  }
-}
-
-/** Deletes the age key an older version kept, once the Desk no longer needs it. */
-export async function forgetLegacyIdentity(accountId: string): Promise<void> {
-  const db = await open();
-  try {
-    await db.delete('identity', accountId);
   } finally {
     db.close();
   }

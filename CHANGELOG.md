@@ -16,8 +16,12 @@ people export what they keep in Tusk first (Settings, Data), and import it after
 one already. Tusk also asks Sovereign for two more scopes, `keys` and `offline_access`, so run `sv apply` again to register them; people signed in
 before give Tusk a token at their next sign-in through Sovereign.
 
-**A Desk sealed with an age key of your own** asks for that key once after the upgrade, on a device that did not keep it: have the file to hand. The
-release after this one no longer reads that key, so open every such Desk once before upgrading again.
+**This version does not read data sealed the old ways, so bring it over by export and import.** Before upgrading, have everyone export what they keep
+in Tusk (Settings, Data, Export) from the version you run now, which opens its own data however it is sealed. Then start this version on an **empty
+database** and have each person import their file: it is encrypted in their browser as it comes in. This version stops at start-up while
+`TUSK_DB_ENCRYPTION` is set (remove it), and while the database still holds data sealed under that setting's key or a Desk sealed with an age key of
+someone's own, and says so; the database is left as it was. An import does not carry comments and activity (they stay in the file), published links or a
+backup connection (make them again), and an archived board comes back open.
 
 ### Added
 
@@ -32,7 +36,7 @@ release after this one no longer reads that key, so open every such Desk once be
 - **A new key when someone stops reading** a sealed workspace or board (removed, left, a board made private): the next time anyone who still reads it
   has Tusk open, it makes a new key and hands it only to those who still read. What they read before stays theirs.
 - **New workspaces and boards are end-to-end encrypted:** only the people on them can read them, and the server keeps what they say as ciphertext. What
-  an import makes is encrypted the same way. Workspaces and boards made before this version are unchanged until a later version moves them.
+  an import makes is encrypted the same way. A workspace made plain before this version stays as it is until it is exported and imported.
 - **Exports and backups of sealed boards:** an export is opened in your browser before it is saved, so the file you keep is plain. A backup holds
   sealed boards as they are stored, with your own records of their keys, and opens when you import it with your key, and not with anyone else's.
   Exporting a board or a workspace now saves the file from the page rather than from a link.
@@ -59,7 +63,9 @@ release after this one no longer reads that key, so open every such Desk once be
 
 - Linking a Sovereign account to an account of Tusk's own, in Settings, Security, and unlinking it.
 - The offer of an age key of your own, after sign-up and in Settings, Data: every Desk is sealed now. Forgetting the key on one device is signing out
-  of it.
+  of it. A Desk sealed with an age key is no longer read at all, and is brought over by export and import (above).
+- **Operator-key encryption** (`TUSK_DB_ENCRYPTION`) and its `encrypt-data` tool: everything is sealed in people's browsers instead, under keys the
+  server never has. `TUSK_ENCRYPTION_KEY` stays, for the credentials Tusk keeps.
 
 ### Fixed
 

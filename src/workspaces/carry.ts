@@ -3,7 +3,7 @@ import { readSealed } from '../cipher/sealed-form';
 import type { Database } from '../db/client';
 import { dbAll, dbGet } from '../db/exec';
 import { boardsEditableBy } from './can';
-import { open, openText } from './content';
+
 import { type Carried, RESEAL_PAGE, type ResealRow } from './format';
 import { tablesOf } from './tables';
 
@@ -62,25 +62,18 @@ export async function carriedRows(tx: Database, cardId: string): Promise<Carried
     if (value !== null && !inPlace(value, { boardId, epoch, table, row, column }))
       rows.push({ table, id: row, column, value });
   };
-  check('card', cardId, 'title', openText('card', cardId, 'title', found.title));
-  check('card', cardId, 'description', open('card', cardId, 'description', found.description));
+  check('card', cardId, 'title', found.title);
+  check('card', cardId, 'description', found.description);
   const items = await dbAll<{ id: string; title: string }>(
     tx,
     sql`SELECT id, title FROM ${t.checklistItem} WHERE card_id = ${cardId} ORDER BY position, id`,
   );
-  for (const item of items)
-    check(
-      'checklist_item',
-      item.id,
-      'title',
-      openText('checklist_item', item.id, 'title', item.title),
-    );
+  for (const item of items) check('checklist_item', item.id, 'title', item.title);
   const comments = await dbAll<{ id: string; body: string }>(
     tx,
     sql`SELECT id, body FROM ${t.comment} WHERE card_id = ${cardId} ORDER BY created_at, id`,
   );
-  for (const comment of comments)
-    check('comment', comment.id, 'body', openText('comment', comment.id, 'body', comment.body));
+  for (const comment of comments) check('comment', comment.id, 'body', comment.body);
   return { boardId, epoch, rows };
 }
 

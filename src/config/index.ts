@@ -22,8 +22,6 @@ export interface Config {
   readonly encryption: KeyRing | undefined;
   /** Where GitHub's API is: `https://api.github.com`, or an Enterprise Server's. https, or http on this machine alone (DESIGN.md §21.5). */
   readonly githubApiUrl: string;
-  /** `TUSK_DB_ENCRYPTION=on` (DESIGN.md §9.5): the server seals content with the instance key, and personal keys are not offered to anyone. */
-  readonly operatorEncryption: boolean;
   /** The GitHub App, when the operator registered one (DESIGN.md §21.2); then a repository can be connected without a token. */
   readonly githubApp: GitHubAppSettings | undefined;
   /** Where mail goes, or `undefined`: then an address is not verified, a password is not reset by mail, and no screen or route offers either (DESIGN.md §6). */
@@ -182,15 +180,12 @@ export function loadConfig(env: Env, readFile?: ReadFile): LoadResult {
       'Signing in through Sovereign (TUSK_SOVEREIGN_*) needs TUSK_ENCRYPTION_KEY, which seals the token core gives each person. It is 32 random bytes, in base64, URL-safe base64 or hex (openssl rand -base64 32).',
     );
 
-  // The operator's own encryption (§9.5, task 14.7): the server seals content with the instance key, so the key is required, and there is no default.
-  const rawOperator = read('TUSK_DB_ENCRYPTION');
-  if (rawOperator !== undefined && rawOperator !== 'on' && rawOperator !== 'off') {
-    problems.push('TUSK_DB_ENCRYPTION is on or off.');
-  } else if (rawOperator === 'on' && !encryption) {
+  // The operator key is gone (RFC 0001 §6, task 20.6): the setting stops the server, saying what to do, so that an instance that ran with it is not started
+  // over data this version cannot read.
+  if (read('TUSK_DB_ENCRYPTION') !== undefined)
     problems.push(
-      'TUSK_DB_ENCRYPTION=on needs TUSK_ENCRYPTION_KEY, the key content is sealed with. It is 32 random bytes, in base64, URL-safe base64 or hex (openssl rand -base64 32).',
+      'TUSK_DB_ENCRYPTION is gone: everything is now sealed in each person’s browser. Remove it. If this instance ran with it on, start the version you ran before, have each person export their data (Settings, Data, Export), then start this version on an empty database and import it.',
     );
-  }
 
   // The address of GitHub's API: an address that would send a token over plain http to another machine stops the server, naming the setting.
   let githubApiUrl = DEFAULT_API_URL;
@@ -263,7 +258,6 @@ export function loadConfig(env: Env, readFile?: ReadFile): LoadResult {
       database,
       encryption,
       githubApiUrl,
-      operatorEncryption: rawOperator === 'on',
       mail,
       push,
       githubApp,

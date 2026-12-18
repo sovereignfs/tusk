@@ -352,3 +352,25 @@ exactly as suite mode does, through Tusk's own server, and nobody sends a link.*
   to be offered later as a choice for someone who does not trust the server.
 - **A new epoch in standalone mode** (slice (d)) is handed on the same way, so the gap §3.4 described for it goes too.
 - **What it depends on:** nothing in `sovereign` any longer for standalone sharing; the call Shopper raised is not needed by Tusk.
+
+## Amendment 3: export and import, not a move in place (task 20.6, 2026-12-18)
+
+**§7.2 and §7.3 moved data sealed the old ways onto people's keys in place: a Desk sealed with an age key, by a device that has it, and workspaces under
+the operator key or in the clear, by a member's browser. Neither is built. An instance with such data moves it by export and import, and this version
+removes the age key and the operator key outright.** Decided with the owner, who runs the one instance there is and will export before upgrading.
+
+- **The way across:** the version before (0.6) opens its own data, whichever way it is sealed, and exports it as a plain file (Settings, Data, Export).
+  This version starts on an empty database, and the file is imported: the Desk under the person's Desk key, and each workspace and board under keys of
+  its own (§20.2's import). Nothing is moved on the server, and the server never reads what it carries.
+- **What an import does not carry** (as before): comments and activity stay in the file, not on the boards; publications and a backup connection are
+  made again; an archived board comes back open.
+- **What this version refuses:** `TUSK_DB_ENCRYPTION` set at all stops the server at start-up, and so does a database that still holds a value sealed under
+  the operator key, or a Desk sealed with an age key (`src/db/old-encryption.ts`). Each refusal says what to do, and the database is left as it was for
+  the version before to read. A list key in the age form is refused by sync.
+- **What is gone:** the operator key's sealing and its `encrypt-data` tool, `TUSK_TEST_OPERATOR`, the Desk field form `{ o }`, the age key's reader, its
+  prompt, the move of a Desk off it (`/api/encryption/rewrapped`) and the `age-encryption` dependency. `TUSK_ENCRYPTION_KEY` stays: it seals stored
+  credentials and core's tokens. `content.ts` keeps the list of which workspace columns are content, which its test holds the schema to.
+- **What it gives up:** an instance with many people would have each of them export and import, rather than move while they work. A workspace made plain
+  before 0.7 and never exported stays as it is, readable by the server, until it is exported and imported; nothing moves it.
+- **Rejected:** building the moves of §7.2 and §7.3 for one instance that can be exported; keeping the readers for a release (they would ship in the
+  same release as their removal, since nothing between 0.6 and this is released).

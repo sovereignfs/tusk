@@ -29,7 +29,7 @@ import {
   readBoard,
   workspaceOf,
 } from './reads';
-import { open, openText, sealText } from './content';
+
 import { carriedFor } from './carry';
 import { tablesOf } from './tables';
 import { sealedFor } from './testing/sealed';
@@ -551,7 +551,7 @@ const OPERATIONS: Row[] = [
       const elsewhere = sealedFor('board', w.boards.privateBoard, 'card', w.cards.open, 'title');
       await dbAll(
         database,
-        sql`UPDATE ${t.card} SET title = ${sealText('card', w.cards.open, 'title', elsewhere)}, carried_at = ${NOW}
+        sql`UPDATE ${t.card} SET title = ${elsewhere}, carried_at = ${NOW}
             WHERE id = ${w.cards.open} RETURNING id`,
       );
     },
@@ -1048,9 +1048,7 @@ describe(`the roles (${leg})`, () => {
       dbAll<{ id: string; name: string; position: string }>(
         database,
         sql`SELECT id, name, position FROM ${t().boardList} WHERE board_id = ${boardId} ORDER BY position, id`,
-      ).then((rows) =>
-        rows.map((row) => ({ ...row, name: openText('board_list', row.id, 'name', row.name) })),
-      );
+      ).then((rows) => rows.map((row) => ({ ...row, name: row.name })));
     const versionOf = async (boardId: string) =>
       Number(
         (
@@ -1181,7 +1179,7 @@ describe(`the roles (${leg})`, () => {
         const filler = id();
         await dbAll(
           database,
-          sql`INSERT INTO ${t().boardList} (id, board_id, name, position, created_at, updated_at) VALUES (${filler}, ${board}, ${sealText('board_list', filler, 'name', 'l')}, ${`b${String(i).padStart(3, '0')}`}, ${NOW}, ${NOW}) RETURNING id`,
+          sql`INSERT INTO ${t().boardList} (id, board_id, name, position, created_at, updated_at) VALUES (${filler}, ${board}, ${'l'}, ${`b${String(i).padStart(3, '0')}`}, ${NOW}, ${NOW}) RETURNING id`,
         );
       }
       expect(
@@ -1512,7 +1510,7 @@ describe(`the roles (${leg})`, () => {
             database,
             sql`SELECT id, title FROM ${t().card} WHERE board_id = ${w.boards.publicBoard}`,
           )
-        ).find((row) => openText('card', row.id, 'title', row.title) === 'First')?.id ?? '';
+        ).find((row) => row.title === 'First')?.id ?? '';
       // An open card is not deleted.
       expect(await apply(w, 'boardMember', { op: 'card.delete', id: contentsCard })).toEqual({
         status: 'refused',
@@ -1583,7 +1581,7 @@ describe(`the roles (${leg})`, () => {
       });
       await dbAll(
         database,
-        sql`UPDATE ${t.card} SET title = ${sealText('card', w.cards.open, 'title', elsewhere)}, carried_at = ${NOW}
+        sql`UPDATE ${t.card} SET title = ${elsewhere}, carried_at = ${NOW}
             WHERE id = ${w.cards.open} RETURNING id`,
       );
       for (const role of ROLES) {
@@ -1780,8 +1778,8 @@ describe(`the roles (${leg})`, () => {
         )
       ).map((row) => ({
         ...row,
-        name: openText('board', boardId, 'name', row.name),
-        description: open('board', boardId, 'description', row.description),
+        name: row.name,
+        description: row.description,
       }))[0];
 
     it('changes the name, colour and description together, and a blank description is none', async () => {
@@ -2333,12 +2331,7 @@ describe(`the roles (${leg})`, () => {
         database,
         sql`SELECT id, account_id AS "accountId", kind, actor_id AS "actorId", board_id AS "boardId", card_id AS "cardId", workspace_id AS "workspaceId", details
             FROM ${t().notice} WHERE workspace_id = ${w.workspace} ORDER BY created_at, id`,
-      ).then((rows) =>
-        rows.map(({ id: rowId, ...row }) => ({
-          ...row,
-          details: openText('notice', rowId, 'details', row.details),
-        })),
-      );
+      ).then((rows) => rows.map(({ id: _id, ...row }) => row));
     const assignees = async (cardId: string) =>
       (
         await dbAll<{ id: string }>(
@@ -2466,7 +2459,7 @@ describe(`the roles (${leg})`, () => {
       ).then((rows) =>
         rows.map((row) => ({
           ...row,
-          title: openText('checklist_item', row.id, 'title', row.title),
+          title: row.title,
         })),
       );
     const progress = async (w: World, role: Role = 'member') =>

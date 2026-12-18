@@ -121,19 +121,13 @@ describe('loadConfig', () => {
   });
 
   describe('TUSK_DB_ENCRYPTION', () => {
-    const KEY = 'a'.repeat(64);
-    it('is off unless it says on, and on needs the instance key', () => {
-      expect(load({})).toMatchObject({ config: { operatorEncryption: false } });
-      expect(load({ TUSK_DB_ENCRYPTION: 'off' })).toMatchObject({
-        config: { operatorEncryption: false },
-      });
-      expect(load({ TUSK_DB_ENCRYPTION: 'on', TUSK_ENCRYPTION_KEY: KEY })).toMatchObject({
-        config: { operatorEncryption: true },
-      });
-      const without = problems(load({ TUSK_DB_ENCRYPTION: 'on' }));
-      expect(without.join(' ')).toContain('TUSK_DB_ENCRYPTION=on needs TUSK_ENCRYPTION_KEY');
-      expect(without.join(' ')).not.toContain(KEY);
-      expect(problems(load({ TUSK_DB_ENCRYPTION: 'yes' }))[0]).toContain('TUSK_DB_ENCRYPTION');
+    it('is gone: any value stops the server, saying to remove it and how to bring the data over', () => {
+      expect(load({})).toMatchObject({ ok: true });
+      for (const value of ['on', 'off']) {
+        const said = problems(load({ TUSK_DB_ENCRYPTION: value })).join(' ');
+        expect(said).toContain('TUSK_DB_ENCRYPTION is gone');
+        expect(said).toContain('export');
+      }
     });
   });
 

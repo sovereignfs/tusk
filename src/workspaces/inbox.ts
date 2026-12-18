@@ -4,7 +4,6 @@ import { dbAll } from '../db/exec';
 import { boardsVisibleTo } from './can';
 import { type AssignedCard, NOTICE_LIMITS } from './format';
 import { tablesOf } from './tables';
-import { openText } from './content';
 
 /**
  * The Inbox (DESIGN.md §16, task 8.9): **every open card assigned to the person, across the boards they can see**, by due date, undated last. What a person is told is
@@ -32,7 +31,7 @@ export async function assignedOf(database: Database, accountId: string): Promise
     )
   ).map((row) => ({
     ...row,
-    boardName: openText('board', row.boardId, 'name', row.boardName),
-    title: openText('card', row.cardId, 'title', row.title),
+    boardName: row.boardName,
+    title: row.title,
   }));
 }

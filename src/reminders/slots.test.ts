@@ -12,7 +12,7 @@ import { saveSettings } from '../settings/account-settings';
 import type { Channel, Outgoing } from '../notifications/channels';
 import { deliverNotices, noticeText } from '../notifications/deliver';
 import { tick } from '../notifications/job';
-import { openText } from '../workspaces/content';
+
 import { putSlots } from './endpoint';
 import { claimSlot, dueSlots, forgetSlots, parseSlots, pruneSlots, replaceSlots } from './slots';
 
@@ -156,7 +156,7 @@ describe(`the job makes a notice that says nothing of a card (${leg})`, () => {
     expect(notices[0]?.kind).toBe('reminder');
     expect(notices[0]?.cardId).toBeNull();
     const [notice] = notices as [(typeof notices)[number]];
-    expect(JSON.parse(openText('notice', notice.id, 'details', notice.details))).toEqual({
+    expect(JSON.parse(notice.details)).toEqual({
       title: '',
     });
     // Outside the app it says only that cards are due, and asks a device to look for itself: Push is told to wake, and no other channel is given a title.

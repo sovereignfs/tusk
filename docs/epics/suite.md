@@ -301,17 +301,41 @@ sealed for that board, an import's copy is ciphertext on the server and plain on
 same person, and a published sealed board's page from the server holds no word of it, opens in a browser with the key in the address, and says it has
 no key without it. **Not yet:** a workspace or board made before is plain until task 20.6 moves it; nothing here is audited (20.8).
 
-#### 📋 20.6 — Moving workspaces, and removing the operator key
+#### ✅ 20.6 — Moving workspaces, and removing the operator key
 
 **Goal:** workspaces written plain or under the operator key move to their own keys, and `TUSK_DB_ENCRYPTION` goes.
 
-**Design:** RFC 0001 §6, §7.3. **Depends on:** 20.4.
+**Design:** RFC 0001 §6, §7.3, amendment 3. **Depends on:** 20.4.
 
 **Technical:** a member's browser moves a workspace; `src/workspaces/content.ts`'s operator sealing and `src/crypto/operator*.ts` removed. A Desk under
 the operator key moves to the Desk key as a plain one does. **Age's reader goes** (20.3 kept it one release): `src/cipher/age-list-key.ts`,
 `age-form.ts`, `identity.ts`, `bech32.ts`, `device.ts`, `UnlockKey`, the legacy store of `vault.ts` and `age-encryption`.
 
 **Accepts when:** an instance on the operator key upgrades with nothing lost, and the setting stops the server with what to do.
+
+**Done (2026-12-18), as a removal, not a move** (RFC 0001 amendment 3, decided with the owner, who runs the one instance and will export first):
+
+- **The way across is export and import.** 0.6 exports its own data plain, whichever way it was sealed; this version starts on an empty database and
+  imports the file, sealed in the browser. Nothing is moved in place, so the moves of RFC §7.2 and §7.3 are not built.
+- **Refused at start-up** (`src/config/index.ts`, `src/db/old-encryption.ts`, `instrumentation-node.ts`): `TUSK_DB_ENCRYPTION` set at all, and a database
+  that still holds a value under the operator key (a workspace content column, or a Desk field `{ o }`) or a Desk sealed with an age key
+  (`account_settings.recipient`). Each says what to do, names where, never a value, and changes nothing. Sync takes a list key only in the Desk key's
+  form (82 characters), so an age file is refused.
+- **The operator key is gone:** `src/crypto/operator.ts`, `operator-data.ts`, `src/sync/operator-fields.ts`, the `encrypt-data` tool and its build
+  (`scripts/encrypt-data*.{ts,mjs}`, `scripts/build-tools.mjs`, the image's `tools/`), `TUSK_TEST_OPERATOR` and `vitest.setup.ts`, and the `operator`
+  option through sync, pull, purge, backup, core's export and the jobs. `src/workspaces/content.ts` keeps only `CONTENT_COLUMNS` and
+  `STRUCTURAL_TEXT_COLUMNS`, which `content.test.ts` (was `operator.test.ts`) holds the schema to; every `seal`, `open`, `sealText`, `openText` and
+  `inNameOrder` call was unwrapped to what it carried.
+- **Age is gone:** the files the technical note lists, `src/cipher/testing.ts` and the CI step that installed `age`, `/api/encryption/rewrapped`, the
+  `old-key` state and `unlockOld`, `DeskCipher`'s `legacy`, `hasAgeKeys` and `rewrap`, the encryption state's `recipient`, and the answer's `age`,
+  `recipient` and `available`. The device's old `identity` store is still deleted at sign-out, and read by nothing. The `recipient` and
+  `key_offered_at` columns stay, read only by the start-up check, since a released column is not dropped by hand.
+- **Tests:** `src/db/old-encryption.test.ts` (a clean database starts; a workspace column, a Desk row and an age-sealed Desk each stop it, the message
+  says to export and holds no value, nothing is changed; it fails with the age check removed); the config test (any value of the setting stops the
+  server); the encryption endpoint's test (an age-form list key is refused; the answer is `{ mode, deskKey }`); the vault's (an older vault opens, and
+  its age key is deleted at sign-out); `e2e/cipher.spec.ts` without the age half.
+- **Left out:** a workspace made plain before 0.7 and never exported is not moved, and stays readable by the server; the dump-of-the-database test that
+  held the operator key to its promise went with it, and 20.8's test that no content is readable on the server takes its place.
 
 #### 📋 20.7 — Names and addresses sealed at rest
 

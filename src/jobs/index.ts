@@ -11,7 +11,6 @@ import { purge } from '../sync/purge';
 import { dropExpiredLinks } from '../workspaces/key-ops';
 import { trimNotices } from '../workspaces/notifications';
 import { JobRunner, realDeps, type JobDefinition, type RunnerDeps } from './runner';
-import { operatorOf } from '../crypto/operator';
 
 /**
  * Every job the app has. Each task that has one adds it here: the purge (13.7, here), the reminders (8.5, 8.6) and the backups (10.5, here).
@@ -24,7 +23,7 @@ export const jobs: readonly JobDefinition[] = [
     everyMs: 60 * 60 * 1000,
     runAtStart: true,
     run: async ({ now }) => {
-      await purge(await getDatabase(), now.getTime(), getConfig().operatorEncryption);
+      await purge(await getDatabase(), now.getTime());
     },
   },
   {
@@ -81,7 +80,6 @@ export const jobs: readonly JobDefinition[] = [
           database: await getDatabase(),
           directory: authDirectory(await getAuthStore()),
           ring: config.encryption,
-          ...(operatorOf(config) ? { operator: operatorOf(config) } : {}),
           apiUrl: config.githubApiUrl,
           ...(installationTokens() ? { tokens: installationTokens() } : {}),
         },

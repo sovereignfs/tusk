@@ -88,7 +88,6 @@ export const ROUTES: RouteRule[] = [
   // Moving a plain Desk, and a Desk of the old kind, to the Desk key (RFC 0001 §7.1, §7.2).
   { route: '/api/encryption/begin', methods: { POST: { kind: 'account' } } },
   { route: '/api/encryption/finish', methods: { POST: { kind: 'account' } } },
-  { route: '/api/encryption/rewrapped', methods: { POST: { kind: 'account' } } },
   // Deleting the account (DESIGN.md §22): what it would do, and doing it with the password; the account is the session's.
   {
     route: '/api/account/delete',

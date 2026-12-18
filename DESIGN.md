@@ -187,7 +187,7 @@ As Fjord Web's. `app/` for routes, and `src/` for everything else, with tests be
 | `src/workspaces/`                                     | The operations (shared format and validators), the server's apply and reads, activity and the Inbox's notices     |
 | `src/boards/`                                         | The browser's board state: loading, optimistic operations, freshness (§14.7)                                      |
 | `src/publish/`                                        | Published boards (§14.6)                                                                                          |
-| `src/crypto/`                                         | Credentials at rest (§21.2) and the operator-key mode (§9.5), on the server                                       |
+| `src/crypto/`                                         | Credentials at rest (§21.2), on the server                                                                        |
 | `src/cipher/`                                         | Personal keys, list keys and the field cipher, in the browser (§9)                                                |
 | `src/keys/`                                           | The page's keyboard (§17.8)                                                                                       |
 | `src/recurrence.ts`, `src/time.ts`, `src/position.ts` | The pure rules                                                                                                    |
@@ -462,13 +462,13 @@ applied-mutation records go after 90 days. A device whose cursor is older than t
 
 **Being replaced** by the suite's encryption ([RFC 0001](docs/rfcs/0001-the-suites-sign-in-and-encryption.md)), task by task (epic 20). **The Desk is
 done** (20.2, 20.3): every Desk is sealed under keys the server never holds. **A new workspace or board is sealed too** (20.4, 20.5), under keys only
-the people who read it hold; one made before is still read by the server, under no key or the operator key (§9.5), until 20.6 moves it.
+the people who read it hold; one made plain before is still read by the server until it is exported and imported (§9.5, task 20.6).
 
-|                  | The Desk (every account)                                           | A new workspace or board         | One made before 20.5                          |
-| ---------------- | ------------------------------------------------------------------ | -------------------------------- | --------------------------------------------- |
-| Sealed by        | The person's browser, always                                       | The browser of whoever writes it | Nobody, or the server under the operator key  |
-| Who can read it  | Only that person's devices                                         | Only its readers' devices        | The server, and so the operator               |
-| Protects against | Reading the database, dumps and backups, including by the operator | The same, for everyone not on it | With the operator key, a stolen database only |
+|                  | The Desk (every account)                                           | A new workspace or board         | One made plain before 20.5      |
+| ---------------- | ------------------------------------------------------------------ | -------------------------------- | ------------------------------- |
+| Sealed by        | The person's browser, always                                       | The browser of whoever writes it | Nobody                          |
+| Who can read it  | Only that person's devices                                         | Only its readers' devices        | The server, and so the operator |
+| Protects against | Reading the database, dumps and backups, including by the operator | The same, for everyone not on it | Nothing                         |
 
 Settings says so in a sentence: "Only you can read your Desk, and only the people on a board can read it. A board made before this version can still be
 read by the server until it moves. Not yet audited."
@@ -505,10 +505,8 @@ Every move is made by a browser that has the Desk key, and never by the server (
 - **A plain Desk** (every Desk before 20.3) moves on its owner's first unlock: the browser re-encrypts everything, in resumable batches through the
   ordinary sync path, with the account marked as moving. Once done, the server refuses plain Desk fields for that account. **What was already written
   elsewhere stays readable:** older database backups, and files committed to a backup repository before this. Settings says so at the time.
-- **A Desk sealed with an age key of the person's own** (the opt-in of tasks 14.1 to 14.4): its fields stay as they are, and each list key is wrapped
-  again under the Desk key, once, the one change of a list's key the server takes. A device that kept the age key does it by itself; another asks for the
-  key once (`UnlockKey`). The server clears the age recipient only when no list key is left in the old form, and from then refuses one. Reading age is
-  kept for this alone (`src/cipher/age-list-key.ts`, `identity.ts`), and goes in the minor release after this one.
+- **A Desk sealed with an age key of the person's own** (the opt-in of tasks 14.1 to 14.4) is not moved: age is no longer read (task 20.6). It is
+  exported with the version before and imported, and a database that still holds one does not start (§9.5).
 
 ### 9.4 What changes for an encrypted Desk
 
@@ -522,27 +520,15 @@ Every move is made by a browser that has the Desk key, and never by the server (
 | Auto backup                      | The Desk's part of the file holds ciphertext and wrapped keys (§21.3)    |
 | The Planner, reminders (phase 2) | By times only (§25.2)                                                    |
 
-### 9.5 The operator key
+### 9.5 The operator key (removed)
 
-`TUSK_DB_ENCRYPTION=on`, with `TUSK_ENCRYPTION_KEY` (built, task 14.7).
+Until 0.6, `TUSK_DB_ENCRYPTION=on` had the server seal content with `TUSK_ENCRYPTION_KEY` (task 14.7). **It is gone** (task 20.6, RFC 0001 amendment 3):
+everything is sealed in browsers now. The setting stops the server at start-up, and so does a database that still holds a value sealed under that key, or a
+Desk sealed with an age key (`src/db/old-encryption.ts`); each says to export with the version before and import into this one, and changes nothing.
+`TUSK_ENCRYPTION_KEY` stays, for stored credentials and core's tokens (§21.2).
 
-- **It is server-side field encryption, not the database's own,** because PostgreSQL has no built-in equivalent and it must behave the same on all three
-  forms. Each content field is sealed with the same AES-GCM binding as §9.2, through `src/crypto/`, with rotation by `TUSK_ENCRYPTION_KEY_PREVIOUS`. On
-  the Desk that is each field of `fields`; on a workspace it is each content column: names, titles, descriptions, checklist items, comments, label names
-  and the details of activity and notices.
-- **What a query needs stays readable:** structure, positions, due dates (the Planner and reminders query them), archive and delete times, and colours.
-- **The Desk does not move to the person's keys under it** (no Desk key is made, §9.1) until task 20.6 removes this mode; Settings and the docs say that
-  the server seals the data itself and can read it.
-- **It never converts silently,** per Sovereign's rule. The server refuses to start if the setting conflicts with what is stored (the mode on with plain
-  content or with accounts whose Desk is sealed in the browser; off with sealed content; or content sealed under a key it was not given), naming where. Moving
-  existing data takes an explicit command shipped in the image, `node tools/encrypt-data.mjs status | seal | open`, which works in short batches and can be
-  run again. A new key is given beside the old one (`TUSK_ENCRYPTION_KEY_PREVIOUS`) and the server moves the content at start-up.
-- **One boundary.** On a workspace every content column is read and written through `src/workspaces/content.ts` and nowhere else, bound to its table, row and
-  column. A test asks the schema for its text columns and fails for one that is neither content nor structure, and another dumps every workspace table
-  after a run of operations and fails if anything written is in it. A sealed value is `t1.<key fingerprint>.<wrapped key>.<payload>`; the empty text and
-  `NULL` are not sealed, so that "has a description" is still a question the database can answer. A name that a statement sorted by is sorted by the server
-  after it is opened, since sealed names sort as ciphertext. On the Desk a stored field is `{ o }`, opened by pull and by the backup's read.
-- **Backup files are plain** (§21.3), since the server decrypts to make them.
+`src/workspaces/content.ts` still lists which of a workspace's text columns are content (sealed in the browser) and which are structure (readable), and a
+test asks the schema for its text columns and fails for one that is neither, so a new column is decided and not left plain by omission.
 
 ### 9.6 What this does not do
 
@@ -1350,7 +1336,7 @@ One per type, through the column vocabulary (`src/db/schema/*/columns.ts`):
 | Colour            | Text, `#rrggbb`                                                                            |
 | Fields (the Desk) | JSON as text: a map of field name to `{ v }` or `{ c }`, plus the `seq` that last wrote it |
 | Details           | JSON as text, for an activity's or a notice's names                                        |
-| Sealed            | Under the operator key, a content column holds ciphertext as text (§9.5)                   |
+| Sealed            | A content column sealed in the browser holds its sealed form as text (RFC 0001 §4)         |
 
 ### 23.3 Tables
 

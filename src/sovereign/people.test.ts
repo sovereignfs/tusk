@@ -14,7 +14,7 @@ import { RateLimiter } from '../limits/rate';
 import { purge } from '../sync/purge';
 import { applyMutation } from '../sync/apply';
 import { card, check, list, openStoreBesideAuth, mutation, series } from '../sync/test-support';
-import { sealText } from '../workspaces/content';
+
 import type { Op } from '../workspaces/format';
 import { applyOp } from '../workspaces/apply';
 import { vaultOf } from '../appkey/server/vault';
@@ -503,7 +503,7 @@ describe(`deleting a person (${leg})`, () => {
     const m = tablesOf(database);
     await dbAll(
       database,
-      sql`INSERT INTO ${m.workspace} (id, name, created_by, created_at, updated_at) VALUES (${w}, ${sealText('workspace', w, 'name', 'Handed on')}, ${owner}, 1, 1) RETURNING id`,
+      sql`INSERT INTO ${m.workspace} (id, name, created_by, created_at, updated_at) VALUES (${w}, ${'Handed on'}, ${owner}, 1, 1) RETURNING id`,
     );
     for (const [who, role, at] of [
       [owner, 'owner', 1],

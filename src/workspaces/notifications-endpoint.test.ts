@@ -14,7 +14,7 @@ import {
   postDismiss,
   postRead,
 } from './notifications-endpoint';
-import { sealText } from './content';
+
 import { tablesOf } from './tables';
 
 /**
@@ -47,7 +47,7 @@ const note = async (account: string, at: number) => {
   await dbAll(
     database,
     sql`INSERT INTO ${tablesOf(database).notice} (id, account_id, kind, details, created_at)
-        VALUES (${made}, ${account}, 'brief', ${sealText('notice', made, 'details', '{"title":"2 due today"}')}, ${at}) RETURNING id`,
+        VALUES (${made}, ${account}, 'brief', ${'{"title":"2 due today"}'}, ${at}) RETURNING id`,
   );
   return made;
 };

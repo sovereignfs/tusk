@@ -21,7 +21,6 @@ import {
 } from '../cipher/keyring';
 import { type RingOf, hasSealed, maskTree, openTree } from '../cipher/open-tree';
 import { handOn } from './hand-on';
-import { useKey } from '../screens/KeyContext';
 import type { NewKey } from '../workspaces/keys';
 
 /**
@@ -81,7 +80,6 @@ export function ContentKeysProvider({
   children: ReactNode;
 }) {
   const { current, sharing } = useAppKey();
-  const { available } = useKey();
   const appKey = current.state === 'open' ? current.key : undefined;
   const rings = useRef(new Map<string, Keyring>());
   const [version, setVersion] = useState(0);
@@ -220,14 +218,14 @@ export function ContentKeysProvider({
   const value = useMemo(
     () => ({
       ready,
-      sealing: SEAL_NEW && available && appKey !== undefined,
+      sealing: SEAL_NEW && appKey !== undefined,
       ringOf,
       version,
       newKey,
       keep,
       fromRecord,
     }),
-    [appKey, available, fromRecord, keep, newKey, ready, ringOf, version],
+    [appKey, fromRecord, keep, newKey, ready, ringOf, version],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

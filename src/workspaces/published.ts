@@ -3,7 +3,7 @@ import type { Database } from '../db/client';
 import { dbAll, dbGet } from '../db/exec';
 import { boardsAdministeredBy } from './can';
 import { type Publication, TOKEN_PATTERN, WORKSPACE_LIMITS } from './format';
-import { inNameOrder, nameOrderSql, open, openText, operatorRing } from './content';
+
 import { tablesOf } from './tables';
 
 /**
@@ -108,30 +108,30 @@ export async function readPublished(
       ...(itemsOf.get(row.cardId) ?? []),
       {
         id: row.id,
-        title: openText('checklist_item', row.id, 'title', row.title),
+        title: row.title,
         done: row.done === true || Number(row.done) === 1,
       },
     ]);
   return {
     id: board.id,
     keyring: board.keyring,
-    name: openText('board', board.id, 'name', board.name),
+    name: board.name,
     color: board.color,
-    description: open('board', board.id, 'description', board.description),
+    description: board.description,
     archived: board.archivedAt !== null,
     labels: labels.map((label) => ({
       ...label,
-      name: openText('label', label.id, 'name', label.name),
+      name: label.name,
     })),
     lists: lists.map((list) => ({
       id: list.id,
-      name: openText('board_list', list.id, 'name', list.name),
+      name: list.name,
       cards: cards
         .filter((card) => card.listId === list.id)
         .map((card) => ({
           id: card.id,
-          title: openText('card', card.id, 'title', card.title),
-          description: open('card', card.id, 'description', card.description),
+          title: card.title,
+          description: card.description,
           dueDate: card.dueDate,
           dueTime: card.dueTime,
           labels: labelsOf.get(card.id) ?? [],
@@ -169,15 +169,13 @@ export async function publicationsOf(
   const rows = await dbAll<Publication>(
     database,
     sql`SELECT p.board_id AS "boardId", b.name AS "boardName", p.token AS token, p.secret AS secret FROM ${t.publication} p JOIN ${t.board} b ON b.id = p.board_id
-        WHERE p.board_id IN ${boardsAdministeredBy(database, accountId)} ${sql.raw(nameOrderSql('b.name', 'b.id'))} ${operatorRing() ? sql`` : sql`LIMIT ${WORKSPACE_LIMITS.boardsPerWorkspace}`}`,
+        WHERE p.board_id IN ${boardsAdministeredBy(database, accountId)} ${sql.raw('ORDER BY b.name, b.id')} ${sql`LIMIT ${WORKSPACE_LIMITS.boardsPerWorkspace}`}`,
   );
-  return inNameOrder(
-    rows.map((row) => ({
+  return rows
+    .map((row) => ({
       ...row,
       id: row.boardId,
-      boardName: openText('board', row.boardId, 'name', row.boardName),
-    })),
-    (row) => row.boardName,
-    WORKSPACE_LIMITS.boardsPerWorkspace,
-  ).map(({ id: _id, ...row }) => row);
+      boardName: row.boardName,
+    }))
+    .map(({ id: _id, ...row }) => row);
 }

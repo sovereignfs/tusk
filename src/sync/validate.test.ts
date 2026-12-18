@@ -34,7 +34,7 @@ const SAMPLE: Record<SyncTable, Record<string, unknown>> = {
     sort: 'due',
     showCompleted: true,
     filter: 'starred',
-    key: 'K'.repeat(330),
+    key: 'K'.repeat(82),
   },
   desk_card: {
     title: 'Water the plants',
@@ -641,7 +641,7 @@ describe('a list’s key', () => {
     position: 'a1',
     fields,
   });
-  const WRAPPED = 'K'.repeat(330);
+  const WRAPPED = 'K'.repeat(82);
 
   it('is plain on every account, and never ciphertext: it is already sealed, and the server keeps it for a new device', () => {
     for (const plain of ['check', 'refuse'] as const) {
@@ -654,8 +654,10 @@ describe('a list’s key', () => {
     for (const bad of [
       '',
       'short',
-      'K'.repeat(99),
-      'K'.repeat(601),
+      'K'.repeat(81),
+      'K'.repeat(83),
+      // An age file, the old form (task 20.6).
+      'K'.repeat(330),
       `${'K'.repeat(200)} ${'K'.repeat(200)}`,
       5,
       null,

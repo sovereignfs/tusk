@@ -18,9 +18,8 @@ export function FirstList() {
   const lists = useLocal(allLists);
   const made = useRef(false);
   const key = useKey();
-  // Not before the Desk key is here, where the Desk moves to one (RFC 0001 §3.2): a first list made in the clear, and then sealed, was in the clear for a
-  // while. Under the operator key, where it does not, as soon as that is known.
-  const ready = key.status === 'unlocked' || (key.status === 'plain' && !key.available);
+  // Not before the Desk key is here (RFC 0001 §3.2): a first list made in the clear, and then sealed, was in the clear for a while.
+  const ready = key.status === 'unlocked';
 
   useEffect(() => {
     if (!ready || made.current || synced === undefined || lists === undefined) return;

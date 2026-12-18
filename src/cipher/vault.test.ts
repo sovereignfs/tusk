@@ -1,23 +1,13 @@
 import 'fake-indexeddb/auto';
 import { openDB } from 'idb';
 import { afterEach, describe, expect, it } from 'vitest';
-import { wrapAgeListKey, unwrapAgeListKey } from './age-list-key';
-import { newDeviceKey, sealIdentity } from './device';
-import { createIdentity } from './identity';
 import { newListKey, unwrapListKey, wrapListKey } from './list-key';
 import { testKeys } from './test-keys';
-import {
-  deleteVault,
-  forgetKey,
-  forgetLegacyIdentity,
-  keepDeskKey,
-  loadDeskKey,
-  loadLegacyIdentity,
-} from './vault';
+import { deleteVault, forgetKey, keepDeskKey, loadDeskKey } from './vault';
 
 /**
  * What a device keeps so that its Desk opens offline (RFC 0001 §3.2, task 20.3): the Desk key, per account, until forgotten, as a key that cannot be read
- * back; and, for one release, the age key an older version kept, read to move a Desk off it.
+ * back. The age key an older version kept is no longer read, and is deleted at sign-out (task 20.6).
  */
 afterEach(async () => deleteVault());
 
@@ -48,40 +38,20 @@ describe('the device’s vault', () => {
     expect(await loadDeskKey('nobody')).toBeUndefined();
   });
 
-  it('reads the age key an older version kept, in either form, and forgets it once asked, and at sign-out', async () => {
-    // As version 0.6 kept them: a browser key on one account, and the text sealed under a device key on another.
-    const [ada, grace] = [await createIdentity(), await createIdentity()];
-    const deviceKey = await newDeviceKey();
+  it('opens over what an older version kept, and deletes the age key it kept at sign-out', async () => {
+    // As version 0.6 left it: an age key in a store of its own, which this version no longer reads.
     const old = await openDB('tusk-vault', 1, {
       upgrade(db) {
         db.createObjectStore('identity');
       },
     });
-    await old.put(
-      'identity',
-      { kind: 'sealed', sealed: await sealIdentity(ada.identity, deviceKey), deviceKey },
-      'ada',
-    );
-    await old.put(
-      'identity',
-      { kind: 'sealed', sealed: await sealIdentity(grace.identity, deviceKey), deviceKey },
-      'grace',
-    );
+    await old.put('identity', { kind: 'key', key: 'AGE-SECRET-KEY-1' }, 'grace');
     old.close();
-
-    const raw = newListKey();
-    const wrapped = await wrapAgeListKey(raw, ada.recipient);
-    const kept = await loadLegacyIdentity('ada');
-    expect(kept).toBeDefined();
-    expect(Array.from(await unwrapAgeListKey(wrapped, kept as string))).toEqual(Array.from(raw));
-    // The new store is beside it, and keeping a Desk key does not lose it.
-    await keepDeskKey('ada', (await testKeys('ada')).deskKey);
-    expect(await loadLegacyIdentity('ada')).toBeDefined();
-
-    await forgetLegacyIdentity('ada');
-    expect(await loadLegacyIdentity('ada')).toBeUndefined();
-    expect(await loadDeskKey('ada')).toBeDefined();
+    await keepDeskKey('grace', (await testKeys('grace')).deskKey);
+    expect(await loadDeskKey('grace')).toBeDefined();
     await forgetKey('grace');
-    expect(await loadLegacyIdentity('grace')).toBeUndefined();
+    const after = await openDB('tusk-vault');
+    expect(await after.get('identity', 'grace')).toBeUndefined();
+    after.close();
   });
 });

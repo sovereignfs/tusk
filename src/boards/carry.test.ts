@@ -9,7 +9,7 @@ import { testTarget } from '../db/test-support';
 import { openStoreBesideAuth } from '../sync/test-support';
 import { applyOp } from '../workspaces/apply';
 import { carriedFor } from '../workspaces/carry';
-import { openText } from '../workspaces/content';
+
 import { cardDetail } from '../workspaces/reads';
 import { tablesOf } from '../workspaces/tables';
 import { parseOp } from '../workspaces/validate';
@@ -201,7 +201,7 @@ describe(`a card carried between sealed boards, with real keys (${leg})`, () => 
       database,
       sql`SELECT body FROM ${comments} WHERE id = ${comment}`,
     );
-    const body = openText('comment', comment, 'body', stored?.body ?? '');
+    const body = stored?.body ?? '';
     expect(await openContent(there, body, at(to, 'comment', comment, 'body'))).toBe(
       'Done by Friday?',
     );

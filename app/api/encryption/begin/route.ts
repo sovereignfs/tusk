@@ -1,5 +1,4 @@
 import { accountRoute } from '@/src/access/route';
-import { getConfig } from '@/src/config/current';
 import { getDatabase } from '@/src/db/boot';
 import { RateLimiter } from '@/src/limits/rate';
 import { encryptionBegin } from '@/src/encryption/endpoint';
@@ -13,6 +12,5 @@ export const POST = accountRoute(async ({ request, accountId }) => {
     database,
     limiter: new RateLimiter(database),
     now: Date.now,
-    operatorEncryption: getConfig().operatorEncryption,
   });
 });

@@ -194,7 +194,7 @@ Ready for a phone, reviewed, documented, released, and on a real instance. **Don
 | 101 | [20.3](docs/epics/suite.md) | The Desk on the app key                          | P1       | 20.2       | ✅     |
 | 102 | [20.4](docs/epics/suite.md) | Workspace and board keys                         | P1       | 20.2       | ✅     |
 | 103 | [20.5](docs/epics/suite.md) | Publishing, export, import and backup            | P1       | 20.3, 20.4 | ✅     |
-| 104 | [20.6](docs/epics/suite.md) | Moving workspaces, and removing the operator key | P1       | 20.4       | 📋     |
+| 104 | [20.6](docs/epics/suite.md) | Moving workspaces, and removing the operator key | P1       | 20.4       | ✅     |
 | 105 | [20.7](docs/epics/suite.md) | Names and addresses sealed at rest               | P2       | 20.1       | 🚧     |
 | 106 | [20.8](docs/epics/suite.md) | The marker test, and a security review           | P1       | 20.3–20.7  | 📋     |
 

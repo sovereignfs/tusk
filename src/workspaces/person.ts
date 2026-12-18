@@ -5,7 +5,6 @@ import { dbAll, transaction } from '../db/exec';
 import { deleteWorkspace } from './apply';
 import { raiseSystem } from './notices';
 import { tablesOf } from './tables';
-import { inNameOrder, nameOrderSql, openText } from './content';
 
 /**
  * What becomes of a person's part in the shared work when their account goes (DESIGN.md §22). **Shared work is left to the people still using it:** a
@@ -46,16 +45,13 @@ export async function previewLeaving(
         WHERE NOT EXISTS (
           SELECT 1 FROM ${t.workspaceMember} o WHERE o.workspace_id = w.id AND o.role = 'owner' AND o.account_id <> ${accountId}
         )
-        ${sql.raw(nameOrderSql('w.name', 'w.id'))}`,
+        ${sql.raw('ORDER BY w.name, w.id')}`,
   );
-  const sole = inNameOrder(
-    soleRows.map((row) => ({
-      id: row.workspaceId,
-      workspaceId: row.workspaceId,
-      name: openText('workspace', row.workspaceId, 'name', row.name),
-    })),
-    (row) => row.name,
-  );
+  const sole = soleRows.map((row) => ({
+    id: row.workspaceId,
+    workspaceId: row.workspaceId,
+    name: row.name,
+  }));
   const out: Passing[] = [];
   for (const each of sole) {
     const next = (await successors(database, each.workspaceId, accountId))[0];
@@ -121,7 +117,7 @@ export async function leaveAllWorkspaces(
             {
               recipient: next.accountId,
               kind: 'workspace_passed',
-              subject: openText('workspace', workspaceId, 'name', row.name),
+              subject: row.name,
               workspaceId,
             },
             now,

@@ -6,21 +6,18 @@ import { tableOf } from '../sync/tables';
 import { STRUCTURAL_FIELDS, decodeFields } from '../sync/validate';
 import * as postgresApp from '../db/schema/postgres/app';
 import * as sqliteApp from '../db/schema/sqlite/app';
-import { isAgeWrapped } from '../cipher/age-form';
 import { DESK_KEY_RECORD } from '../cipher/desk-key';
 
 /**
  * How a person's Desk is stored (DESIGN.md §9, RFC 0001 §3.2, §7), as the server knows it: `none` (plain, from before task 20.3), `moving` (being sealed in
  * the browser) or `personal` (sealed, and the server refuses a plain field). **Every Desk moves to `personal`:** the first device that opens the person's app
- * key makes their Desk key, which the server keeps **wrapped under the app key** (`deskKey`) and cannot open, and seals what is plain. `recipient` is the age
- * public key a Desk of the old kind was sealed to, while list keys are still wrapped to it. **No secret is ever here.** One way: a Desk does not go back.
+ * key makes their Desk key, which the server keeps **wrapped under the app key** (`deskKey`) and cannot open, and seals what is plain. **No secret is ever here.**
+ * One way: a Desk does not go back. (The `recipient` column held the age key of a Desk of the old kind; it is no longer read, task 20.6.)
  */
 export type EncryptionMode = 'none' | 'moving' | 'personal';
 
 export interface EncryptionState {
   readonly mode: EncryptionMode;
-  /** The age public key a Desk of the old kind was sealed to, while some of its list keys still are. */
-  readonly recipient: string | null;
   /** The Desk key, wrapped under the app key, once a device has made it. */
   readonly deskKey: string | null;
 }
@@ -35,17 +32,12 @@ export async function readEncryption(
   database: Database,
   accountId: string,
 ): Promise<EncryptionState> {
-  const row = await dbGet<{
-    mode: string;
-    recipient: string | null;
-    deskKey: string | null;
-  }>(
+  const row = await dbGet<{ mode: string; deskKey: string | null }>(
     database,
-    sql`SELECT encryption AS mode, recipient, desk_key AS "deskKey" FROM ${table(database)} WHERE account_id = ${accountId}`,
+    sql`SELECT encryption AS mode, desk_key AS "deskKey" FROM ${table(database)} WHERE account_id = ${accountId}`,
   );
   return {
     mode: row && isMode(row.mode) ? row.mode : 'none',
-    recipient: row?.recipient ?? null,
     deskKey: row?.deskKey ?? null,
   };
 }
@@ -68,8 +60,7 @@ export type KeepResult =
 
 /**
  * Keeps the person's Desk key, wrapped under their app key, **once**: a conditional update, so that two devices that make one at once end with the first's,
- * and the other is given it. A plain Desk starts to move (`none` to `moving`); a Desk of the old kind keeps its mode, and its list keys move to this key
- * (`finishRewrap`). The same record again is the same success, so that a request repeated is no error.
+ * and the other is given it. A plain Desk starts to move (`none` to `moving`). The same record again is the same success, so that a request repeated is no error.
  */
 export async function keepDeskKey(
   database: Database,
@@ -87,43 +78,6 @@ export async function keepDeskKey(
   );
   const state = await readEncryption(database, accountId);
   return state.deskKey === deskKey ? { ok: true, state } : { ok: false, reason: 'already', state };
-}
-
-/** How many of the account's lists still have their key in the old form, wrapped to an age key. */
-export async function ageKeysRemaining(database: Database, accountId: string): Promise<number> {
-  const rows = await dbAll<{ fields: string }>(
-    database,
-    sql`SELECT fields FROM ${tableOf(database, 'desk_list')} WHERE owner_id = ${accountId}`,
-  );
-  let count = 0;
-  for (const row of rows) {
-    const decoded = decodeFields(row.fields);
-    const key = decoded.ok ? decoded.value.key : undefined;
-    if (key && 'v' in key && typeof key.v === 'string' && isAgeWrapped(key.v)) count += 1;
-  }
-  return count;
-}
-
-export type RewrapResult =
-  | { readonly ok: true; readonly state: EncryptionState }
-  | { readonly ok: false; readonly reason: 'no_desk_key' }
-  | { readonly ok: false; readonly reason: 'age_remains'; readonly remaining: number };
-
-/**
- * A Desk of the old kind is off its age key (RFC 0001 §7.2): once it has a Desk key and none of its lists' keys is wrapped to the age key any more, the
- * recipient is cleared, and from then on the server refuses a list key in the old form for the account. Asked again when it is done, it is the same success.
- */
-export async function finishRewrap(database: Database, accountId: string): Promise<RewrapResult> {
-  const before = await readEncryption(database, accountId);
-  if (before.deskKey === null) return { ok: false, reason: 'no_desk_key' };
-  if (before.recipient === null) return { ok: true, state: before };
-  const remaining = await ageKeysRemaining(database, accountId);
-  if (remaining > 0) return { ok: false, reason: 'age_remains', remaining };
-  await dbAll(
-    database,
-    sql`UPDATE ${table(database)} SET recipient = NULL WHERE account_id = ${accountId} RETURNING account_id`,
-  );
-  return { ok: true, state: await readEncryption(database, accountId) };
 }
 
 /** What the sync endpoint takes of an account in this mode (DESIGN.md §9.4): an account with a key of its own sends no plain content, and one being moved to it sends both. */

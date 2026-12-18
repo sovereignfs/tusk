@@ -3,7 +3,7 @@ import type { Database } from '../db/client';
 import { dbAll } from '../db/exec';
 import type { PlannedBoardCard } from '../planner/format';
 import { boardsVisibleTo } from './can';
-import { openText } from './content';
+
 import { tablesOf } from './tables';
 
 /** The most cards one read returns: a range of nine weeks is never more than a person is assigned in a day. */
@@ -50,10 +50,10 @@ export async function plannedBoardCards(
   return rows.map((row) => ({
     cardId: row.cardId,
     boardId: row.boardId,
-    boardName: openText('board', row.boardId, 'name', row.boardName),
+    boardName: row.boardName,
     boardColor: row.boardColor,
-    listName: openText('board_list', row.listId, 'name', row.listName),
-    title: openText('card', row.cardId, 'title', row.title),
+    listName: row.listName,
+    title: row.title,
     dueDate: row.dueDate,
     dueTime: row.dueTime,
     dueEnd: row.dueTime === null ? null : row.dueEnd,

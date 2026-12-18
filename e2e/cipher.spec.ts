@@ -5,8 +5,7 @@ import { expect, test } from '@playwright/test';
  * The cipher in the browsers that are supported (tasks 14.1 and 20.3, DESIGN.md §9.2, RFC 0001 §3.2): `src/cipher/` bundled as it would be and run in
  * Chromium and in WebKit, which is Safari's engine. It is not the app that is run but the cryptography alone, so that what a browser cannot do is found here
  * and not by a person. The chain is the app key (a browser key that cannot be read back, as the SDK gives it), the Desk key under it, **kept in IndexedDB and
- * given back by both browsers**, a list key under that, and a field under the list key; and, for the move, a list key in the old form opened with an age key
- * kept as an older version kept it.
+ * given back by both browsers**, a list key under that, and a field under the list key.
  */
 test.use({ viewport: { width: 800, height: 600 } });
 
@@ -15,13 +14,10 @@ test.beforeAll(async () => {
   const result = await build({
     stdin: {
       contents: `
-        import * as identity from './src/cipher/identity';
-        import * as ageListKey from './src/cipher/age-list-key';
         import * as deskKey from './src/cipher/desk-key';
         import * as listKey from './src/cipher/list-key';
         import * as field from './src/cipher/field';
-        import * as device from './src/cipher/device';
-        window.tuskCipher = { ...identity, ...ageListKey, ...deskKey, ...listKey, ...field, ...device };
+        window.tuskCipher = { ...deskKey, ...listKey, ...field };
       `,
       resolveDir: process.cwd(),
       loader: 'ts',
@@ -104,21 +100,6 @@ test('the app key, the Desk key, a list key and a field work from end to end in 
     } catch (error) {
       out.moved = (error as { kind?: string }).kind;
     }
-
-    // The move: a list key in the old form, opened with the age key an older version kept sealed under a device key, which both browsers store.
-    const person = await c.createIdentity();
-    const parsed = await c.parseIdentity(c.keyFile(person, new Date()));
-    out.parsed = parsed.ok && parsed.identity === person.identity;
-    const old = await c.wrapAgeListKey(key, person.recipient);
-    out.ageForm = c.isAgeWrapped(old) && !c.isAgeWrapped(wrapped);
-    const deviceKey = await c.newDeviceKey();
-    await put('deviceKey', deviceKey);
-    await put('sealed', await c.sealIdentity(person.identity, deviceKey));
-    const identity = await c.openIdentity(
-      (await get('sealed')) as string,
-      (await get('deviceKey')) as CryptoKey,
-    );
-    out.oldOpened = same(await c.unwrapAgeListKey(old, identity), key);
     return out;
   });
 
@@ -129,8 +110,5 @@ test('the app key, the Desk key, a list key and a field work from end to end in 
     otherList: 'wrong_key',
     opened: true,
     moved: 'cannot_open',
-    parsed: true,
-    ageForm: true,
-    oldOpened: true,
   });
 });

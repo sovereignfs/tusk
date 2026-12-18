@@ -6,7 +6,7 @@ import { boardsVisibleTo } from './can';
 import { type Details, describe } from './describe';
 import { ACTIVITY_KINDS, ACTIVITY_PAGE, type ActivityKind, type ActivityPage } from './format';
 import { hasSealed } from '../cipher/sealed-form';
-import { openText } from './content';
+
 import { tablesOf } from './tables';
 
 /**
@@ -53,7 +53,7 @@ async function page(
         ORDER BY a.created_at DESC, a.id DESC LIMIT ${ACTIVITY_PAGE + 1}`,
   );
   const shown = rows.slice(0, ACTIVITY_PAGE);
-  const details = shown.map((row) => parse(openText('activity', row.id, 'details', row.details)));
+  const details = shown.map((row) => parse(row.details));
   const ids = [
     ...shown.map((row) => row.actorId),
     ...details.flatMap((each) => (each.person ? [each.person] : [])),
@@ -76,7 +76,7 @@ async function page(
             }
           : {}),
         boardId: row.boardId,
-        ...(withBoard ? { boardName: openText('board', row.boardId, 'name', row.boardName) } : {}),
+        ...(withBoard ? { boardName: row.boardName } : {}),
         cardId: row.cardId,
         createdAt: Number(row.createdAt),
       })),

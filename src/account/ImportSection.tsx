@@ -126,11 +126,11 @@ export function ImportSection() {
             kind: 'failed',
             message:
               opened.reason === 'wrong_key'
-                ? 'This file was sealed by another account, or with the key your Desk had before it moved to your Tusk key. Nothing was imported.'
+                ? 'This file was sealed by another account. Nothing was imported.'
                 : 'This file could not be opened with your key. It may be damaged. Nothing was imported.',
           });
         deskSource = opened.desk;
-      } else if (file.desk && (key.status === 'locked' || key.status === 'old-key')) {
+      } else if (file.desk && key.status === 'locked') {
         return setStage({
           kind: 'failed',
           message: 'Open your Desk on this device first, then import. Nothing was imported.',

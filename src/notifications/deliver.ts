@@ -1,7 +1,7 @@
 import type { Database } from '../db/client';
 import { readSettings } from '../settings/account-settings';
 import { isSealedContent } from '../cipher/sealed-form';
-import { openText } from '../workspaces/content';
+
 import { type NoticeKind } from '../workspaces/format';
 import { claimUnsent } from '../workspaces/notices';
 import { type Channel, type Log, fanOut } from './channels';
@@ -82,7 +82,7 @@ export async function deliverNotices(
     )
       continue;
     fannedOut += 1;
-    const kept = subjectOf(openText('notice', row.id, 'details', row.details));
+    const kept = subjectOf(row.details);
     // A sealed subject is the browser's to read: it never leaves by push, email or core's bell (RFC 0001 §5).
     const subject = isSealedContent(kept) ? '' : kept;
     await fanOut(

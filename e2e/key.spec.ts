@@ -45,9 +45,9 @@ test('a Desk is sealed under the Tusk key from the first sign-in, and works as i
         : 'not yet';
   };
   await expect.poll(serverView, { timeout: 30_000 }).toBe('sealed');
-  expect(await (await page.request.get('/api/encryption')).json()).toMatchObject({
+  expect(await (await page.request.get('/api/encryption')).json()).toEqual({
     mode: 'personal',
-    age: false,
+    deskKey: expect.any(String),
   });
   await page.goto('/account?section=data');
   await expect(page.getByText('sealed with your Tusk key, and opens on this device')).toBeVisible();

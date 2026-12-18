@@ -1,6 +1,5 @@
 import { CipherError } from '../cipher/errors';
 import { importListKey, openField, sealField } from '../cipher/field';
-import { isAgeWrapped, unwrapAgeListKey } from '../cipher/age-list-key';
 import { newListKey, unwrapListKey, wrapListKey } from '../cipher/list-key';
 import {
   FIELD_NAMES,
@@ -23,8 +22,7 @@ import type { LocalRow } from './rows';
  *
  * A field is sealed under the key of the list it is in, and the row id, table and field are bound to it (`src/cipher/field.ts`). A list's key is made
  * when the list is, wrapped under the person's Desk key (`src/cipher/list-key.ts`), and kept in the list's own row as the field `key`, which is how it
- * syncs, is purged and comes back with the list, with nothing of its own to go wrong. **A list key in the old form, wrapped to an age key, is opened with
- * that key while the Desk moves off it** (`legacy`, RFC 0001 §7.2), and `rewrap` gives the change that wraps it under the Desk key. **Moving a card re-seals it, its checklist and its series under the new list's key, in the same
+ * syncs, is purged and comes back with the list, with nothing of its own to go wrong. **Moving a card re-seals it, its checklist and its series under the new list's key, in the same
  * mutation.** A list with no key on an account that has a key is a fault, and **a change to it is refused here rather than sent in the clear.**
  */
 export class NoListKey extends Error {
@@ -87,24 +85,14 @@ export class DeskCipher {
   private readonly keys = new Map<string, Promise<CryptoKey | undefined>>();
   private readonly opened = new Map<string, Scalar>();
 
-  constructor(
-    private readonly deskKey: CryptoKey,
-    /** The age key a Desk of the old kind was sealed to, while it moves; nothing once it has. */
-    private readonly legacy?: string | CryptoKey,
-  ) {}
+  constructor(private readonly deskKey: CryptoKey) {}
 
   /** The browser key for a list's wrapped key, found once. `undefined` if it is not one these keys open. */
   private keyOf(wrapped: string, listId: string): Promise<CryptoKey | undefined> {
     const memo = `${listId}\u0000${wrapped}`;
     let found = this.keys.get(memo);
     if (!found) {
-      found = (
-        isAgeWrapped(wrapped)
-          ? this.legacy === undefined
-            ? Promise.reject(new CipherError('wrong_key'))
-            : unwrapAgeListKey(wrapped, this.legacy)
-          : unwrapListKey(wrapped, this.deskKey, listId)
-      ).then(
+      found = unwrapListKey(wrapped, this.deskKey, listId).then(
         async (raw) => {
           try {
             return await importListKey(raw);
@@ -122,45 +110,6 @@ export class DeskCipher {
   /** The browser key inside a list's wrapped key, for the list `listId`, or `undefined` if these keys do not open it: for a sealed file of this Desk. */
   openListKey(wrapped: string, listId: string): Promise<CryptoKey | undefined> {
     return this.keyOf(wrapped, listId);
-  }
-
-  /** Whether any list of the Desk still has its key in the old form, wrapped to an age key. */
-  async hasAgeKeys(db: LocalDatabase): Promise<boolean> {
-    for (const list of (await db.getAll('desk_list')) as LocalRow[]) {
-      const wrapped = keyOfRow(list);
-      if (wrapped !== undefined && isAgeWrapped(wrapped)) return true;
-    }
-    return false;
-  }
-
-  /**
-   * The changes that wrap again under the Desk key every list key still in the old form (RFC 0001 §7.2): the same key, so nothing sealed under it changes.
-   * A list whose old key this device cannot open is left out, and stays as it is.
-   */
-  async rewrap(db: LocalDatabase): Promise<Change[]> {
-    const changes: Change[] = [];
-    if (this.legacy === undefined) return changes;
-    for (const list of (await db.getAll('desk_list')) as LocalRow[]) {
-      const wrapped = keyOfRow(list);
-      if (wrapped === undefined || !isAgeWrapped(wrapped)) continue;
-      let raw: Uint8Array<ArrayBuffer>;
-      try {
-        raw = await unwrapAgeListKey(wrapped, this.legacy);
-      } catch (error) {
-        if (error instanceof CipherError) continue;
-        throw error;
-      }
-      try {
-        changes.push({
-          table: 'desk_list',
-          id: list.id,
-          fields: { key: { v: await wrapListKey(raw, this.deskKey, list.id) } },
-        } as Change);
-      } finally {
-        raw.fill(0);
-      }
-    }
-    return changes;
   }
 
   /** Every list key of the Desk that these keys open, as browser keys: what the service worker is given for a reminder that names a card (`src/reminders/wake.ts`). */

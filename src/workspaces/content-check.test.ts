@@ -7,7 +7,7 @@ import { openStoreBesideAuth } from '../sync/test-support';
 import { applyOp } from './apply';
 import { activityOfCard } from './activity-reads';
 import { carriedFor } from './carry';
-import { openText } from './content';
+
 import type { OpResult } from './format';
 import { SEALED_ARGS } from './sealed-args';
 import { tablesOf } from './tables';
@@ -94,16 +94,12 @@ describe(`content written to a sealed board (${leg})`, () => {
       sql`SELECT title FROM ${cards} WHERE id = ${card}`,
     );
     // Under the operator key it is sealed again for the server's own key, and opens to what was sent.
-    expect(openText('card', card, 'title', stored?.title ?? '')).toBe(
-      sealedFor('board', b, 'card', card, 'title'),
-    );
+    expect(stored?.title ?? '').toBe(sealedFor('board', b, 'card', card, 'title'));
     const list = await dbGet<{ name: string }>(
       database,
       sql`SELECT name FROM ${boardList} WHERE id = ${backlog}`,
     );
-    expect(openText('board_list', backlog, 'name', list?.name ?? '')).toBe(
-      sealedFor('board', b, 'board_list', backlog, 'name'),
-    );
+    expect(list?.name ?? '').toBe(sealedFor('board', b, 'board_list', backlog, 'name'));
 
     const [item, comment, label, list2] = [id(), id(), id(), id()];
     for (const each of [

@@ -6,7 +6,7 @@ import styles from './Account.module.css';
 /**
  * Settings, Data, Encryption (DESIGN.md §9, §19, RFC 0001 §6): how the Desk is kept, in plain words, and whether this device opens it. **There is nothing to
  * turn on:** every Desk is sealed under the person's Tusk key, which their password (or Sovereign) opens. It says what that covers and what not, and never
- * calls it more than it is. Under the operator's mode (§9.5) the server seals the Desk itself until task 20.6, and it says so.
+ * calls it more than it is.
  */
 export function EncryptionSection() {
   const key = useKey();
@@ -18,13 +18,7 @@ export function EncryptionSection() {
         this version can still be read by the server until it moves. Not yet audited.
       </p>
       {key.status === 'loading' ? <p className={styles.hint}>…</p> : null}
-      {key.status === 'plain' && !key.available ? (
-        <p className={styles.muted}>
-          This server seals what it stores with a key of its own, and can read your data. Your Desk
-          moves to your own key in a later version.
-        </p>
-      ) : null}
-      {key.status === 'plain' && key.available ? (
+      {key.status === 'plain' ? (
         <p className={styles.muted}>
           Your Desk is still stored as plain text. It is sealed with your Tusk key once Tusk is
           unlocked on this device.
@@ -32,12 +26,6 @@ export function EncryptionSection() {
       ) : null}
       {key.status === 'locked' ? (
         <p role="status">Your Desk is sealed, and opens on this device once Tusk is unlocked.</p>
-      ) : null}
-      {key.status === 'old-key' ? (
-        <p role="status">
-          Your Desk was sealed with a key of your own, before Tusk had one key for everything. Open
-          your <a href="/desk">Desk</a> to give it that key once.
-        </p>
       ) : null}
       {key.status === 'unlocked' ? (
         <>
