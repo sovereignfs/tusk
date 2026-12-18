@@ -295,6 +295,9 @@ As `docs/encrypting-an-app.md` sets out, and `docs/encryption.md` will say in Tu
   link** (§3.4's link; Tusk builds it on the SDK's primitives until then) and **wrapping a document key under one's own app key** (§3.2; WebCrypto
   until then). Tusk adds its need to each.
 - ~~In `sovereign`, raised by Tusk: sealing a person's name and address at rest in `@sovereignfs/auth`'s tables.~~ Not asked for (amendment 4).
+- In `sovereign`, raised by Tusk (2026-12-18): **the SDK's fake core releasing an app key** (`createFakeCore` answering `/keys/release` as core
+  does). The answer is sealed with `@sovereignfs/crypto`'s `sealRelease`, which is private and not exported by the SDK, so an app cannot test suite
+  mode's key release in a browser without copying it. Until then that path is tested by the SDK's and core's own tests.
 
 ## Rollout
 

@@ -82,6 +82,8 @@ second sign-in and of a locked session unlocked with the password; the browser h
 **Left out:** **nothing is encrypted with the key yet**: the Desk is still on its age key until 20.3, so a person with one may meet both prompts
 until then. `offline_access` is not asked for: Shopper's is for a refresh token for its launcher, and key release does not need it. **Core's release is
 not tested end to end**: Tusk's fake Sovereign has no key release, so suite mode's way is the SDK's, tested there, and the page's code is Shopper's.
+Building one here would copy `@sovereignfs/crypto`'s `sealRelease`, which is private; it is raised in `sovereign` for the SDK's `createFakeCore`
+(RFC 0001, What it depends on, 2026-12-18).
 A passkey signs in without the keys (the PRF extension is not wired), and the page then asks for the password. The offline shell has no key source,
 since it has no server to ask: it shows no prompt, which is right while nothing needs the key.
 
