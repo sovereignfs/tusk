@@ -263,6 +263,23 @@ and a 200**, not a 404: the page streams behind the root loading state (Next's o
 cannot read the database. The answer is the same for every address that is nothing. A rate over the limit is a page saying so, not a 429. **Not
 seen yet:** a sealed board published in a browser, which needs `SEAL_NEW` (part 3).
 
+**Part 2, export, import and backup, done as:** **the server's part stays the server's**, so automatic backups need no device, and **what it makes of a
+sealed workspace or board is sealed**, with the exporter's own record of its keyring beside it (`keyRecord` on a workspace and a board part, from
+`content_key`; none for one that is not sealed). **The browser opens it** (`src/portability/open-file.ts`, `openFile`): the records are opened with the
+keyrings the person holds or, failing that, their app key (`ContentKeys.fromRecord`), every sealed value is opened where it is found (`openTree`), and
+the records are dropped; if anything does not open, no file is made. Exporting "everything" (Settings > Data), a board (its menu) and a workspace (its
+settings) all go through it now, so the board's and the workspace's export is saved by the page rather than followed as a link
+(`useContainerExport`), and says when a part cannot be opened on this device yet. **A backup is the server's "everything" with those records**, so it
+holds ciphertext and is as private as the database; **restoring is importing it**: Import opens a file's sealed parts with the person's key before
+anything reads it, and says so when the key does not open them (another account's backup). The server refuses to import a file with anything sealed in
+its workspaces or boards (`sealedIn`), since it would keep ciphertext as text. Tests with real keys: a sealed workspace and board (names, a card, a
+checklist item, a comment, a label) exported by the server with no word of it in the file and the records there, opened with the app key alone into a
+plain file with no record and no sealed value, which validates and imports; a backup of it with no word of it, refused by the server's check as it
+is, restored with the key and not with another key or none; a file with nothing sealed left as it is. Removing the board's record from the export, or
+the refusal of a file that did not fully open, failed them. In Chromium and WebKit, the export, import and backup tests, and a board exported from
+its menu (the file saved by the browser, with the work and no record). **Not yet:** an import of a sealed workspace or board makes plain ones, as
+every new workspace and board is plain until part 3; part 3 seals what an import makes as it seals what a person makes.
+
 #### 📋 20.6 — Moving workspaces, and removing the operator key
 
 **Goal:** workspaces written plain or under the operator key move to their own keys, and `TUSK_DB_ENCRYPTION` goes.

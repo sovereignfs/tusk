@@ -1119,3 +1119,30 @@ test('a board is published from its Share dialog, readable signed out with the w
   await wd.getByLabel('Type the name to confirm').fill(workspace);
   await wd.getByRole('button', { name: 'Delete this workspace' }).click();
 });
+
+test('a board is exported from its menu as a file saved by the browser, with the work and no key record', async ({
+  page,
+}) => {
+  await signedIn(page);
+  const { workspace } = await makeBoard(page, 'Exported here');
+  await addCard(page, 'Backlog', 'Take it with me');
+  // The server makes the file and the browser opens it before it is saved (task 20.5): a board that is not sealed is the same file, with nothing to open.
+  const download = page.waitForEvent('download');
+  await openFromMenu(page, 'Export');
+  const saved = await download;
+  expect(saved.suggestedFilename()).toMatch(/^tusk-board-\d{4}-\d{2}-\d{2}\.json$/);
+  const path = await saved.path();
+  const { readFile } = await import('node:fs/promises');
+  const text = await readFile(path, 'utf8');
+  const file = JSON.parse(text) as {
+    scope: string;
+    board: { name: string; lists: { cards: { title: string }[] }[] };
+  };
+  expect(file.scope).toBe('board');
+  expect(file.board.name).toBe('Exported here');
+  expect(file.board.lists.flatMap((list) => list.cards.map((card) => card.title))).toEqual([
+    'Take it with me',
+  ]);
+  expect(text).not.toContain('keyRecord');
+  await cleanUp(page, workspace);
+});

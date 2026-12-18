@@ -1,7 +1,10 @@
 'use client';
 
 import { useState } from 'react';
+import { useContentKeys } from '../boards/content-keys';
 import { useWorkspaces } from '../boards/workspaces';
+import { hasSealed } from '../cipher/sealed-form';
+import { openFile } from '../portability/open-file';
 import { cardCount, checkCount, listsOf } from '../local/store';
 import { importDesk, type ImportedDesk } from '../portability/import-desk';
 import {
@@ -45,6 +48,7 @@ export function ImportSection() {
   const client = useSync();
   const workspaces = useWorkspaces();
   const key = useKey();
+  const { ringOf, fromRecord } = useContentKeys();
   const [stage, setStage] = useState<Stage>({ kind: 'idle' });
   const [target, setTarget] = useState('');
 
@@ -53,7 +57,25 @@ export function ImportSection() {
     setTarget('');
     if (file.size > MAX_FILE_BYTES)
       return setStage({ kind: 'refused', error: 'the file is over 50 MB' });
-    const source = await file.text();
+    let source = await file.text();
+    // A backup holds sealed workspaces and boards, with this person's records of their keys (task 20.5): opened here, with their app key, before
+    // anything else reads it. The server takes nothing sealed.
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(source);
+    } catch {
+      parsed = undefined;
+    }
+    if (parsed !== undefined && hasSealed(parsed)) {
+      const opened = await openFile(parsed, ringOf, fromRecord);
+      if (!opened.ok)
+        return setStage({
+          kind: 'refused',
+          error:
+            'it holds sealed boards that your key does not open: it may be a backup of another account, or your key is not open on this device',
+        });
+      source = JSON.stringify(opened.value);
+    }
     const read = validateFile(source);
     if (!read.ok) return setStage({ kind: 'refused', error: read.error });
     setStage({

@@ -38,6 +38,23 @@ const byPerson = (a: ExportedPerson, b: ExportedPerson) =>
 const iso = (ms: number | string) => new Date(Number(ms)).toISOString();
 
 /**
+ * The asker's own record of a sealed container's keyring (RFC 0001 §5, task 20.5): what is exported of a sealed workspace or board is sealed, so the file
+ * carries what opens it, for the asker alone, under their app key, which the server does not have. Nothing for a container that is not sealed.
+ */
+async function keyRecordOf(
+  database: Database,
+  scope: 'workspace' | 'board',
+  scopeId: string,
+  accountId: string,
+): Promise<{ keyRecord?: string }> {
+  const row = await dbGet<{ record: string }>(
+    database,
+    sql`SELECT record FROM ${tablesOf(database).contentKey} WHERE scope = ${scope} AND scope_id = ${scopeId} AND account_id = ${accountId}`,
+  );
+  return row ? { keyRecord: row.record } : {};
+}
+
+/**
  * Takes any id of a person out of what an activity row kept (it holds the names its sentence needs, as they were, and may also hold ids): a key that is
  * an id, or ends in `Id`, is dropped at any depth. The file names people and never numbers them.
  */
@@ -226,6 +243,7 @@ export async function exportBoard(
         createdAt: iso(row.createdAt),
       };
     }),
+    ...(await keyRecordOf(database, 'board', board.id, accountId)),
   };
 }
 
@@ -271,6 +289,7 @@ export async function exportWorkspace(
   return {
     id: workspace.id,
     name: openText('workspace', workspace.id, 'name', workspace.name),
+    ...(await keyRecordOf(database, 'workspace', workspace.id, accountId)),
     people,
     boards,
   };

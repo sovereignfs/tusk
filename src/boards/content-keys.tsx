@@ -47,6 +47,11 @@ interface ContentKeys {
   newKey(scope: KeyScope, scopeId: string): Promise<NewKey | undefined>;
   /** Keeps a keyring handed to this person as their own record (`key.keep`), and holds it from now on. Says whether the server took it. */
   keep(scope: KeyScope, scopeId: string, ring: Keyring): Promise<boolean>;
+  /**
+   * The keyring in one of this person's records, as an export or a backup carries it (task 20.5), opened with their app key; `undefined` if it is not
+   * theirs, or their key is not open here. It is not held: a file's container may be gone, or be someone else's now.
+   */
+  fromRecord(scope: KeyScope, scopeId: string, record: string): Promise<Keyring | undefined>;
 }
 
 /** How often a page hands keys on, and takes what was handed to it, while it is open (both modes; task 20.4 slice (c)). */
@@ -137,6 +142,18 @@ export function ContentKeysProvider({
     [accountId, appKey],
   );
 
+  const fromRecord = useCallback(
+    async (scope: KeyScope, scopeId: string, record: string): Promise<Keyring | undefined> => {
+      if (!appKey) return undefined;
+      try {
+        return await unwrapKeyring(record, appKey, { accountId, scope, scopeId });
+      } catch {
+        return undefined;
+      }
+    },
+    [accountId, appKey],
+  );
+
   const keep = useCallback(
     async (scope: KeyScope, scopeId: string, ring: Keyring): Promise<boolean> => {
       if (!appKey) return false;
@@ -208,8 +225,9 @@ export function ContentKeysProvider({
       version,
       newKey,
       keep,
+      fromRecord,
     }),
-    [appKey, available, keep, newKey, ready, ringOf, version],
+    [appKey, available, fromRecord, keep, newKey, ready, ringOf, version],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { lastSyncedAt } from '../local/store';
 import { addressOf } from '../screens/PublishingSection';
-import { deskFile, everythingFile, save } from '../portability/client';
+import { NotOpened, deskFile, everythingFile, save } from '../portability/client';
 import { useLocal, useSync } from '../sync/react';
 import { useKey } from '../screens/KeyContext';
 import { BackupSection } from './BackupSection';
@@ -13,7 +13,7 @@ import { ImportSection } from './ImportSection';
 import { Button } from '@sovereignfs/ui';
 import type { Publication } from '../workspaces/format';
 import styles from './Account.module.css';
-import { useOpen } from '../boards/content-keys';
+import { useContentKeys, useOpen } from '../boards/content-keys';
 
 /**
  * Settings, Data (DESIGN.md §19): when this device last heard from the server, read from the device; and the boards of the person that are published
@@ -24,7 +24,8 @@ export function DataSection() {
   const client = useSync();
   const key = useKey();
   const [exporting, setExporting] = useState<'desk' | 'everything' | null>(null);
-  const [exportFailed, setExportFailed] = useState(false);
+  const [exportFailed, setExportFailed] = useState<'offline' | 'sealed' | false>(false);
+  const { ringOf, fromRecord } = useContentKeys();
   const at = useLocal(async (db) => ({ at: await lastSyncedAt(db) }));
   const [published, setPublished] = useState<readonly Publication[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -51,9 +52,13 @@ export function DataSection() {
     setExporting(scope);
     setExportFailed(false);
     try {
-      save(scope === 'desk' ? await deskFile(client) : await everythingFile(client));
-    } catch {
-      setExportFailed(true);
+      save(
+        scope === 'desk'
+          ? await deskFile(client)
+          : await everythingFile(client, { ringOf, fromRecord }),
+      );
+    } catch (error) {
+      setExportFailed(error instanceof NotOpened ? 'sealed' : 'offline');
     } finally {
       setExporting(null);
     }
@@ -117,9 +122,15 @@ export function DataSection() {
             from your Desk, and anyone who has it can read it. Keep it somewhere you trust.
           </p>
         ) : null}
-        {exportFailed ? (
+        {exportFailed === 'offline' ? (
           <p className={styles.muted}>
             That needs a connection. Your Desk can be exported without one; everything cannot.
+          </p>
+        ) : null}
+        {exportFailed === 'sealed' ? (
+          <p className={styles.muted}>
+            Some of your boards could not be opened on this device yet, so nothing was saved. Try
+            again once their keys have reached it.
           </p>
         ) : null}
       </div>

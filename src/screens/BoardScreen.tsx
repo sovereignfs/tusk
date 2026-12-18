@@ -54,6 +54,7 @@ import { BOARD_ACTION, COLUMN_ADD_CARD } from './footer-actions';
 import { listOnScreen, useColumnAddress } from './useColumnAddress';
 import styles from './BoardScreen.module.css';
 import { useOpen } from '../boards/content-keys';
+import { useContainerExport } from '../portability/useContainerExport';
 
 /**
  * A board (DESIGN.md §14, §17.5): its header, a thin band of its colour, and its lists side by side, scrolling sideways. The board is **read by the
@@ -83,6 +84,7 @@ export function BoardScreen({
   children?: ReactNode;
 }) {
   const toast = useToast();
+  const exportContainer = useContainerExport();
   const router = useRouter();
   const store = useBoard(initial, (reason) =>
     toast.show({ title: boardFailureMessage(reason), category: 'warning' }),
@@ -331,9 +333,8 @@ export function BoardScreen({
                   {
                     label: 'Export',
                     icon: 'download' as const,
-                    // The server makes the file (DESIGN.md §20.1) and names it; the browser saves what comes.
-                    onSelect: () =>
-                      window.location.assign(`/api/export?scope=board&id=${view.board.id}`),
+                    // The server makes the file (DESIGN.md §20.1); a sealed board's is opened here before it is saved (task 20.5).
+                    onSelect: () => void exportContainer('board', view.board.id),
                   },
                   ...(view.can.admin
                     ? [

@@ -2,7 +2,8 @@ import { sql } from 'drizzle-orm';
 import type { Directory } from '../auth/directory';
 import type { Database } from '../db/client';
 import { dbAll, dbGet, transaction } from '../db/exec';
-import type { BoardPart, WorkspacePart } from '../portability/format';
+import { hasSealed } from '../cipher/sealed-form';
+import type { BoardPart, TuskExport, WorkspacePart } from '../portability/format';
 import { write } from './activity';
 import { WORKSPACE_LIMITS } from './format';
 import { seal, sealText } from './content';
@@ -19,6 +20,13 @@ import { workspacesOf } from './can';
  * What the caller must have done before: read the file with `validateFile`, which the server does again, since it takes nothing from a browser on trust.
  */
 export type ImportRefusal = 'not_found' | 'limit';
+
+/**
+ * Whether a file's workspaces or boards hold anything sealed (RFC 0001 §5, task 20.5): a backup's are, until the browser opens them with the person's key.
+ * The server cannot, and would keep the ciphertext as text, so such a file is refused before anything is written. A sealed Desk is the browser's.
+ */
+export const sealedIn = (file: Pick<TuskExport, 'board' | 'workspace' | 'workspaces'>): boolean =>
+  hasSealed([file.board, file.workspace, file.workspaces]);
 
 export interface Imported {
   readonly workspaces: number;

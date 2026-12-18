@@ -31,6 +31,9 @@ release after this one no longer reads that key, so open every such Desk once be
   interrupted, by the next editor who opens the board. A move to or from an encrypted board keeps the card's labels by name and colour, as before.
 - **A new key when someone stops reading** a sealed workspace or board (removed, left, a board made private): the next time anyone who still reads it
   has Tusk open, it makes a new key and hands it only to those who still read. What they read before stays theirs.
+- **Exports and backups of sealed boards:** an export is opened in your browser before it is saved, so the file you keep is plain. A backup holds
+  sealed boards as they are stored, with your own records of their keys, and opens when you import it with your key, and not with anyone else's.
+  Exporting a board or a workspace now saves the file from the page rather than from a link.
 - **A sealed board can be published**: its address ends with its key after `#`, which your browser never sends to the server, and the page opens the
   board in the visitor's browser. When the board's key moves on, its address goes on working.
 - A browser where your key is not open yet (signed in with a passkey, say) asks for your password to unlock it. Changing your password keeps it; after

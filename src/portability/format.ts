@@ -147,11 +147,18 @@ export interface BoardPart {
     readonly details: Record<string, unknown>;
     readonly createdAt: string;
   }[];
+  /**
+   * A sealed board's: the exporter's own record of its keyring, wrapped under their app key (RFC 0001 §5, task 20.5). What the server makes of a sealed
+   * board is sealed, and the browser opens it with this before the file is saved, or before a backup is imported; a file in a person's hands has none.
+   */
+  readonly keyRecord?: string;
 }
 
 export interface WorkspacePart {
   readonly id: string;
   readonly name: string;
+  /** A sealed workspace's: the exporter's own record of its keyring, as a board's (`BoardPart.keyRecord`). */
+  readonly keyRecord?: string;
   readonly people: readonly (ExportedPerson & { readonly role: 'owner' | 'member' })[];
   readonly boards: readonly BoardPart[];
 }

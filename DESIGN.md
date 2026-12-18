@@ -1195,7 +1195,10 @@ One JSON file, from Settings > Data, or from a workspace's or board's menu, eith
 - **Everything of the scope,** done and archived included; not what was deleted, and no key, publication token, backup connection or credential.
 - **Written deterministically:** ordered by position and id, so that two exports of the same data differ only in `exportedAt`.
 - **The Desk is made and read in the browser,** from the local store and into it, so that it works the same on any encryption mode, with a warning if it
-  is encrypted. **Boards and workspaces are made on the server,** since that is where they are.
+  is encrypted. **Boards and workspaces are made on the server,** since that is where they are, and **opened in the browser before the file is saved**
+  (RFC 0001 §5): the server's part of a sealed workspace or board is sealed, with the exporter's own record of its keyring beside it (`keyRecord`), and
+  the browser opens it with the keys it holds or that record and the person's app key (`src/portability/open-file.ts`). A file in a person's hands is
+  plain and holds no record; one with anything this device cannot open yet is not saved.
 
 **Core's export of a person** (`signIn.export`, manifest 5): when the person downloads their data from Sovereign, core asks Tusk for its part at
 `/api/sovereign/export` with a signed token the SDK checks. The part is **Everything**, read on the server as a backup reads it (`takeSnapshot`): the
@@ -1211,7 +1214,8 @@ key of the person's own is carried as the server holds it, in files marked end t
   anyone else is dropped, and the summary says how many. Importing a workspace does not add people to it.
 - **Comments and activity are not imported:** the file keeps them as a record, and a new board's history starts with its import (one row, "imported this board from a file"). An archived card stays archived; the board is made open.
 - **A file that fails validation changes nothing.** 50 MB at most, and every field within its limits (§7.1). It goes to the server as one request and one
-  transaction, the Desk's part encrypted first on an encrypted Desk.
+  transaction, the Desk's part encrypted first on an encrypted Desk. **A backup's sealed workspaces and boards are opened in the browser first**, with the
+  records it carries and the person's app key, before it is read; the server refuses a file with anything sealed in it (RFC 0001 §5).
 - **It reads the tasks plugin's file too,** `{ pluginId: "fs.sovereign.tasks", schemaVersion: 1, data }`, into the Desk: lists become lists, tasks
   cards, subtasks checklist items, notes descriptions, and each series gets an anchor from its open occurrence. The kanban plugin had no export, so there
   is nothing of it to read.
@@ -1253,7 +1257,8 @@ tusk/2026-11-06_14-30-00.json
 - **On the default branch,** under `tusk/` at the repository's root, made by the first commit if it is not there. Other files are never touched.
 - **The name is `YYYY-mm-dd_hh-mm-ss` in UTC,** so that names sort in order whatever the time zone is doing.
 - **Made on the server,** so that auto backups need no device. **On a personal-key Desk, the Desk's part holds ciphertext and the wrapped list keys**
-  (`"encrypted": true`), so the backup is as private as the database, and importing it needs the key.
+  (`"encrypted": true`), and **a sealed workspace's or board's part holds ciphertext and the person's records of its keys** (`keyRecord`, RFC 0001 §5), so
+  the backup is as private as the database, and importing it needs the person's key.
 - **To restore,** download it and import it (§20.2).
 - **The commit** is one file (blobs, a tree on the head's, a commit, a fast-forward), **never forced**, with the message
   `Tusk backup 2026-11-06 14:30:00 UTC`. **Nothing is ever deleted or rewritten,** and Tusk does not prune.

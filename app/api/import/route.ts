@@ -4,7 +4,7 @@ import { authDirectory } from '@/src/auth/directory';
 import { edgeSettings } from '@/src/config/edge';
 import { getAuthStore, getDatabase } from '@/src/db/boot';
 import { MAX_FILE_BYTES, validateFile } from '@/src/portability/validate';
-import { importBoard, importWorkspaces } from '@/src/workspaces/import';
+import { importBoard, importWorkspaces, sealedIn } from '@/src/workspaces/import';
 import { HSTS } from '@/src/security/csp';
 
 /**
@@ -55,6 +55,9 @@ export const POST = accountRoute(async ({ request, accountId }) => {
   const read = validateFile(source);
   if (!read.ok) return json(400, { error: read.error });
   const { file } = read;
+  // A sealed workspace or board is opened in the browser before it is imported (RFC 0001 §5, task 20.5): ciphertext taken here would be kept as text.
+  if (sealedIn(file))
+    return json(400, { error: 'a sealed file is opened in the browser before it is imported' });
   const database = await getDatabase();
   const directory = authDirectory(await getAuthStore());
   const now = Date.now();
