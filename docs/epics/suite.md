@@ -219,7 +219,10 @@ is left. In the browser (`src/boards/carry.ts`) each value is opened with the ke
 right after the move or the copy and by any editor's browser that opens a board naming a carried card; what it holds no key for is left for one that
 does. **Labels** of a move to or from a sealed board are chosen in the browser, by name and colour, and made there first if missing (`labelIds`); the
 server matches them as before between two boards it can read. The refusal of slice (b) is gone. **Left as it was written:** a moved card's activity and the
-notices naming it, which quote what was said on the board it was on and open for whoever holds that board's key. **Accepted:** until a carried card is
+notices naming it, which quote what was said on the board it was on and open for whoever holds that board's key. Nothing is lost by it: a card's
+activity has been shown only on boards the reader can see since it was built (`activity-reads.ts`, 2026-11-06), so the entries from the old board go
+to its readers, who hold its key, and someone on the new board alone never saw them. Sealing them for the new board would show them what happened
+where they could not see. **Accepted:** until a carried card is
 sealed anew, readers who hold only the new board's key see "Waiting for its key" for what is left, and an editor sealing it could put other text in a
 value that is not in place yet, which the server cannot compare. Tested on the statements, in the role matrix, and with real keys from a move to opened
 there.
@@ -337,13 +340,19 @@ the operator key moves to the Desk key as a plain one does. **Age's reader goes*
 - **Left out:** a workspace made plain before 0.7 and never exported is not moved, and stays readable by the server; the dump-of-the-database test that
   held the operator key to its promise went with it, and 20.8's test that no content is readable on the server takes its place.
 
-#### 📋 20.7 — Names and addresses sealed at rest
+#### ➖ 20.7 — Names and addresses sealed at rest (not now)
 
 **Goal:** names and email addresses in the auth store are sealed with the server key.
 
 **Design:** RFC 0001 §2, settled 3. **Depends on:** 20.1, and `@sovereignfs/auth` sealing them (raised in `sovereign`).
 
 **Accepts when:** the auth store holds no plain name or address, and sign-in, reset and adding a person by address still work.
+
+**Not now (2026-12-18)**, decided with the owner (RFC 0001 amendment 4). `sovereign`'s research on data at rest
+(`docs/research/0006-data-at-rest.md`, option D) recommends against sealing names and addresses in the accounts' tables: better-auth reads and writes
+the address itself on every sign-in path, a name cannot be searched once sealed, and with the key on the same disk it protects only against someone
+who has the database alone, whom the database's own protections already cover. It recommends an encrypted disk instead. `@sovereignfs/auth` does not
+seal them, and the contracts win over this repository, so Tusk does not ask for it. It is reopened if `sovereign` changes course.
 
 #### ✅ 20.8 — The marker test, and a security review
 
@@ -353,7 +362,7 @@ the operator key moves to the Desk key as a plain one does. **Age's reader goes*
 
 **Accepts when:** the marker test passes on sqld, a file and PostgreSQL, and the review's findings are fixed or written down.
 
-**Done (2026-12-18)**, before 20.7, which waits on `@sovereignfs/auth`: the marker test leaves a person's name and address out, since they are not
+**Done (2026-12-18).** 20.7 is not now (amendment 4): the marker test leaves a person's name and address out, since they are not
 content in this release.
 
 - **The marker test** (`src/encryption/marker.test.ts`): a random marker in everything a person writes, as the browser writes it, sealed with real
@@ -378,4 +387,4 @@ content in this release.
   - **Someone removed keeps what they already read**, and until a reader still on the board has Tusk open, writes go under the old key (20.4 slice (d));
     the removal dialog does not say so yet.
   - **A published address is the key:** whoever has the link reads the board, and a browser's history keeps it. Unpublishing takes the address away.
-  - **Names and addresses** are in the auth store as written, until 20.7.
+  - **Names and addresses** are in the auth store as written (20.7, not now: amendment 4).

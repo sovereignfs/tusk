@@ -107,8 +107,8 @@ Encrypted **in the browser**, always, for every account:
   encrypted, as on a sealed Desk today, and reminders for them stay times only (§25.2);
 - who is in which workspace and on which board, who is assigned to which card, who wrote which comment and when, how many of anything there are,
   and the size and timing of changes;
-- a person's name and email address, to the server that runs, since sign-in, mail and adding someone by email need them; **sealed at rest**
-  (below).
+- a person's name and email address, to the server that runs, since sign-in, mail and adding someone by email need them; not sealed at rest
+  (amendment 4).
 
 A colour a person picks for a board or a label stays readable: it is drawn by the server-rendered shell before any key is open, and it says
 little. They stay as they are (settled, 4): this RFC changes nothing of colours.
@@ -283,7 +283,7 @@ As `docs/encrypting-an-app.md` sets out, and `docs/encryption.md` will say in Tu
    gains a script, allowed by a nonce and nothing else; it still fetches nothing from another site, and `noindex`, `no-referrer` and the rate per
    address stay. `?card=` stays a way to open one card.
 3. **Names and addresses: sealed at rest** under `TUSK_ENCRYPTION_KEY`, through `@sovereignfs/auth` once it can (§2). Until it can, they stay as
-   the package keeps them.
+   the package keeps them. _Withdrawn by amendment 4: not now._
 4. **Colours: unchanged.** A board's and a label's colour stay readable, and nothing else of colours changes.
 5. **Board cards' due dates stay readable,** so that the Planner, the daily brief and reminders keep working with no device open, worded
    without content (§4).
@@ -294,8 +294,7 @@ As `docs/encrypting-an-app.md` sets out, and `docs/encryption.md` will say in Tu
 - In `sovereign`, raised by Shopper and not yet published: **sharing with no core** (§3.4, standalone sharing and epochs), **a document key by
   link** (§3.4's link; Tusk builds it on the SDK's primitives until then) and **wrapping a document key under one's own app key** (§3.2; WebCrypto
   until then). Tusk adds its need to each.
-- In `sovereign`, raised by Tusk: **sealing a person's name and address at rest** in `@sovereignfs/auth`'s tables, with a keyed hash to look an
-  address up by (§2, settled 3). Nothing of the rest waits on it.
+- ~~In `sovereign`, raised by Tusk: sealing a person's name and address at rest in `@sovereignfs/auth`'s tables.~~ Not asked for (amendment 4).
 
 ## Rollout
 
@@ -307,7 +306,7 @@ In this order, as the tasks of epic 20 ([`docs/epics/suite.md`](../epics/suite.m
 4. Workspace and board keys, operations and activity in ciphertext, notices without content (§3.3, §3.4, §4).
 5. Publishing, export, import and backup (§5).
 6. Moving workspaces, and removing the operator key (§6, §7.3).
-7. Names and addresses sealed at rest, once the package can (§2).
+7. ~~Names and addresses sealed at rest~~: not now (amendment 4).
 8. The marker test of `encrypting-an-app.md` on all three databases, and a security review of the release.
 
 `DESIGN.md` §6 and §9 are rewritten as each lands; until then this RFC says what the rows build.
@@ -374,3 +373,15 @@ removes the age key and the operator key outright.** Decided with the owner, who
   before 0.7 and never exported stays as it is, readable by the server, until it is exported and imported; nothing moves it.
 - **Rejected:** building the moves of §7.2 and §7.3 for one instance that can be exported; keeping the readers for a release (they would ship in the
   same release as their removal, since nothing between 0.6 and this is released).
+
+## Amendment 4: names and addresses are not sealed at rest (task 20.7, 2026-12-18)
+
+- **Settled 3 is withdrawn.** `sovereign`'s research on data at rest (`docs/research/0006-data-at-rest.md`) weighs sealing core's email and name
+  columns with a blind index (its option D) and recommends against it: better-auth reads and writes the address itself on every sign-in path, the
+  Directory cannot search a name it cannot read, and while the key is on the same disk it protects only against someone who has the database alone,
+  whom the database's own protections already cover. It recommends full-disk encryption instead. `@sovereignfs/auth` is that code, and what
+  `sovereign` decides for it is not patched here.
+- **So:** a person's name and address stay in the auth store as the package keeps them, as in core and every app on the package. They were never
+  content: the marker test (task 20.8) holds content to its promise, and leaves them out. An operator who wants them protected on disk encrypts the
+  disk.
+- **Reopened** if `sovereign` decides otherwise for its package.
