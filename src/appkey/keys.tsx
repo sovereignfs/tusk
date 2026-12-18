@@ -14,7 +14,7 @@ import { coreKeys } from './core-client';
 import { keyFetch } from './key-fetch';
 import { kitPath } from './paths';
 import type { PageKeySource } from './source';
-import { type Vault, tuskVault } from './vault-client';
+import { type Vault, tuskSharing, tuskVault } from './vault-client';
 
 /**
  * The app key in the page (RFC 0001 §3.1): one interface over both ways an account gets it, core's release in suite mode or Tusk's vault standalone,
@@ -37,8 +37,11 @@ export interface AppKey {
   readonly kind: PageKeySource['kind'] | undefined;
   /** Tusk's vault, standalone: what a password change wraps the keys for the new password with (`prepareChange`, `finishChange`). */
   readonly vault: Vault | undefined;
-  /** The SDK's keys for core, suite mode: what hands a workspace's keys on to someone else through core (`src/boards/hand-on.ts`). */
-  readonly core: ReturnType<typeof coreKeys> | undefined;
+  /**
+   * The SDK's sharing, in both modes: what hands a workspace's keys on to someone else and opens what was handed (`src/boards/hand-on.ts`). Core's keys in
+   * suite mode; standalone, the same functions over the keys Tusk's vault keeps.
+   */
+  readonly sharing: ReturnType<typeof coreKeys> | undefined;
   /** Opens the key again: core's release (it leaves the page), or the password for the vault. Says whether it opened. */
   unlock(password?: string): Promise<boolean>;
   /** Forgets what this browser keeps of the key: at sign-out, and when the account is deleted. */
@@ -51,7 +54,7 @@ const NONE: AppKey = {
   current: { state: 'none' },
   kind: undefined,
   vault: undefined,
-  core: undefined,
+  sharing: undefined,
   unlock: async () => false,
   forget: async () => undefined,
   retry: () => undefined,
@@ -83,6 +86,8 @@ export function AppKeyProvider({
     return {
       kind: source.kind,
       vault: tuskVault(source.vaultId, fetcher),
+      // The page's own address, which a server render has not: sharing is the browser's alone.
+      sharing: typeof window === 'undefined' ? undefined : tuskSharing(window.location.origin),
       email: source.email,
     } as const;
     // The source is the server's for this page: compared by what it says, not by the object it came in.
@@ -139,7 +144,7 @@ export function AppKeyProvider({
       current,
       kind: ways?.kind,
       vault: ways?.kind === 'vault' ? ways.vault : undefined,
-      core: ways?.kind === 'core' ? ways.core : undefined,
+      sharing: ways ? (ways.kind === 'core' ? ways.core : ways.sharing) : undefined,
       unlock: async (password) => {
         if (!ways) return false;
         const here = window.location.pathname + window.location.search;

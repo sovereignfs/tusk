@@ -1,5 +1,6 @@
 'use client';
 
+import { appKeys } from '@sovereignfs/sdk/keys';
 import { localVault } from '@sovereignfs/sdk/local-vault';
 import { KEY_SECRET_PATH } from './paths';
 
@@ -10,6 +11,15 @@ import { KEY_SECRET_PATH } from './paths';
 export const CLIENT_ID = 'tusk';
 
 export type Vault = ReturnType<typeof localVault>;
+
+/**
+ * The SDK's sharing in the page, standalone (RFC 0001 §3.4, amendment 2): `checkPerson`, `share` and `openShared` need no core, only people's keys, which
+ * Tusk's own server gives from its vault (`/api/keys/people/<accountId>`). The address is this instance's own: nothing here is released by core, so
+ * nothing is ever sent to it.
+ */
+export function tuskSharing(origin: string) {
+  return appKeys({ core: origin, clientId: CLIENT_ID, returnTo: `${origin}/keys/return` });
+}
 
 export function tuskVault(vaultId: string, fetcher?: typeof fetch): Vault {
   return localVault({

@@ -180,8 +180,8 @@ Waiting keys go with their container and with the person on either end, and expi
 load, every minute and when the page comes back): it keeps what was handed to the person, opened with the SDK's `openShared` against the sharer's keys,
 as their own record (`key.keep`), and hands each person waiting for a key it holds a fresh hand-over key with the SDK's `share`, the keyring wrapped under
 it (`src/cipher/hand-on.ts`, `key.grant`). The SDK shares one 32-byte key, so a keyring of several epochs travels under the hand-over key, which a link
-will carry the same way (part 3). People's keys come from core through two routes asked as the person (`src/workspaces/core-keys.ts`):
-`GET /api/keys/core/me` and `GET /api/keys/core/people/<accountId>`, the second only for someone the caller is handing a key to or has one waiting from.
+will carry the same way (part 3). People's keys come from core through two routes asked as the person (`src/workspaces/core-keys.ts`, `people-keys.ts` since part 3):
+`GET /api/keys/core/me` and `GET /api/keys/core/people/<accountId>` (renamed in part 3), the second only for someone the caller is handing a key to or has one waiting from.
 Calling core as the person needs their refresh token: **Tusk now keeps it**, sealed under `TUSK_ENCRYPTION_KEY` in the auth store (`sv_tokens`, the
 `sdkTokenStore` Shopper has), deleted with the account, and suite mode refuses to start without the key. Sign-in asks for `keys` (which core gives an app
 with a key return address, so the manifest does not declare it) and `offline_access`. Someone who has not opened Tusk has no keys at core and waits; a
@@ -189,6 +189,13 @@ person whose keys changed is neither handed anything nor opened from until trust
 keys: each person's made as Tusk's vault makes them (the same signed identity core keeps), served by the SDK's fake core, with `handOn` over Tusk's own
 routes and operations. **A fix to part 1:** the key operations took only a UUID as an account id, and better-auth's ids are not UUIDs; they take one as the
 other operations do.
+
+**Slice (c), part 3, done as:** decided with the owner (2026-12-18, RFC 0001 amendment 2), **standalone hands keys on as suite mode does**, rather than by
+the one-time link decided before: Tusk's vault makes each person the same signed identity core keeps, and the SDK's sharing needs only that. The routes
+became mode-neutral, `GET /api/keys/me` and `GET /api/keys/people/<accountId>` (`src/workspaces/people-keys.ts`, `src/appkey/server/people.ts`): from
+core in suite mode, from the vault standalone, where someone else's answer is their public keys alone. The page has the SDK's sharing in both modes
+(`useAppKey().sharing`; standalone, `appKeys` at the page's own address, never asked for a key), and the background pass runs in both. Tested with real
+keys and no core. The link's table and operations from part 1 stay, unused, for a link to be offered later to someone who does not trust the server.
 
 #### 📋 20.5 — Publishing, export, import and backup
 

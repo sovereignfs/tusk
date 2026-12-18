@@ -24,8 +24,9 @@ release after this one no longer reads that key, so open every such Desk once be
 - **A key of your own for Tusk** ([RFC 0001](docs/rfcs/0001-the-suites-sign-in-and-encryption.md)): on an instance that runs alone, your password
   makes it the first time you sign in and opens it on every device after, and Tusk shows you a **recovery kit** once, the only way back if you forget
   your password. Through Sovereign, Sovereign gives it to Tusk. Your Desk is sealed with it (below); the next releases move boards onto it.
-- **Keys handed on through Sovereign**, for workspaces and boards that are sealed (not yet switched on): someone added is let in as soon as anyone
-  who holds the key has Tusk open. Tusk keeps the token Sovereign gives each person, sealed, to ask Sovereign for the keys that needs.
+- **Keys handed on**, for workspaces and boards that are sealed (not yet switched on): someone added is let in as soon as anyone who holds the key
+  has Tusk open, whether Tusk runs alone or through Sovereign; nobody sends anybody a link. Through Sovereign, Tusk keeps the token Sovereign gives
+  each person, sealed, to ask Sovereign for the keys that needs.
 - A browser where your key is not open yet (signed in with a passkey, say) asks for your password to unlock it. Changing your password keeps it; after
   a reset, the recovery kit unlocks it once.
 

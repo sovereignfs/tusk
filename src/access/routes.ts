@@ -100,9 +100,9 @@ export const ROUTES: RouteRule[] = [
   // The signed-in account's own wrapped keys in Tusk's vault (RFC 0001 §3.1), read and changed; the account is the session's, never the request's.
   // Absent, with a 404, in suite mode, where the keys are core's.
   { route: '/api/keys/content', methods: { GET: { kind: 'account' } } },
-  { route: '/api/keys/core/me', methods: { GET: { kind: 'account' } } },
-  { route: '/api/keys/core/people/[accountId]', methods: { GET: { kind: 'account' } } },
   { route: '/api/keys/links/[token]', methods: { GET: { kind: 'account' } } },
+  { route: '/api/keys/me', methods: { GET: { kind: 'account' } } },
+  { route: '/api/keys/people/[accountId]', methods: { GET: { kind: 'account' } } },
   { route: '/api/keys/vault', methods: { GET: { kind: 'account' }, POST: { kind: 'account' } } },
   { route: '/api/inbox', methods: { GET: { kind: 'account' } } },
   // What a person is told (DESIGN.md §16, task 8.7): the notices, how many are unread, and reading and dismissing them, all the session's own.

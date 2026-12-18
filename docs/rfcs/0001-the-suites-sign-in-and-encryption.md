@@ -178,7 +178,7 @@ Giving a key to someone needs their public keys for Tusk, which they have only o
 - **In suite mode** core serves them (`keys.person`, sdk §9.4). Adding a person to a workspace or a board makes their membership at once, as now,
   and their keys are given by the first device of a holder that is online and can check them. Until then the person sees the workspace or board as
   "Waiting for someone to open Tusk", never ciphertext.
-- **In standalone mode the SDK cannot yet do this.** sdk §9.5: "an app with no core shares nothing yet". Shopper raised the call that lifts it in
+- **Changed by amendment 2: standalone hands keys on as suite mode does, from Tusk's vault, and there is no link.** As first written: **in standalone mode the SDK cannot yet do this.** sdk §9.5: "an app with no core shares nothing yet". Shopper raised the call that lifts it in
   `sovereign`. Until it is published, **a key is handed over by a link**: adding a person in standalone mode gives the owner a one-time link,
   `/k/<token>#<secret>`, whose secret wraps the keys the person needs and never reaches the server (Shopper's invitation link, the same
   primitives). The person opens it signed in, their browser takes the keys and keeps them as records of their own, and the wrapped copy is deleted.
@@ -333,3 +333,21 @@ Desk, and a list made offline could not be given a key.
 - **A new device needs nothing more:** the app key the person's password, kit or Sovereign opens brings the Desk key with it.
 - **Rejected:** wrapping list keys under the app key directly (no offline Desk); keeping the app key itself on the device past its session (the SDK
   binds it to the session on purpose, and every encrypted app of the suite would then differ in what a session's end means).
+
+## Amendment 2: standalone hands keys on as suite mode does (task 20.4, 2026-12-18)
+
+**§3.4 said that in standalone mode a key is handed over by a one-time link, because the SDK shares nothing with no core. Standalone hands keys on
+exactly as suite mode does, through Tusk's own server, and nobody sends a link.** Decided with the owner.
+
+- **What made it possible:** Tusk's vault (§3.1) makes each person the same signed identity core keeps for an app: a receiving and a signing key pair,
+  the private halves wrapped under their app key, the public halves signed with their account's signing key (the SDK's `localVault`, at first sign-in).
+  The SDK's `checkPerson`, `share` and `openShared` need only those keys, not core. So Tusk's server gives them from its vault
+  (`GET /api/keys/me`, `GET /api/keys/people/<accountId>`) where suite mode asks core, and the same background hand-over runs in both modes: someone
+  added is let in as soon as anyone who holds the key has Tusk open.
+- **What it trusts:** in suite mode a person's keys are whatever core says they are; standalone, whatever Tusk's server says. A server that swapped a
+  person's keys for its own could be handed the next key given to them. `checkPerson` remembers each person's account signing key on first use and
+  refuses a change, which catches a swap after someone has been seen; a link, whose secret never reaches the server, would not have to trust it at
+  all. The owner chose the hand-over; the link's tables and operations (`content_link`, `key.link`, `key.unlink`) are built but not used, for a link
+  to be offered later as a choice for someone who does not trust the server.
+- **A new epoch in standalone mode** (slice (d)) is handed on the same way, so the gap §3.4 described for it goes too.
+- **What it depends on:** nothing in `sovereign` any longer for standalone sharing; the call Shopper raised is not needed by Tusk.

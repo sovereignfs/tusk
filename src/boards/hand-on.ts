@@ -67,7 +67,7 @@ export async function handOn(deps: HandOnDeps): Promise<HandOnResult> {
   const content = await read<Content>(deps.fetch, '/api/keys/content');
   if (!content || (content.grants.length === 0 && content.waiting.length === 0)) return NOTHING;
 
-  const mine = await read<{ keys: MyKeys }>(deps.fetch, '/api/keys/core/me');
+  const mine = await read<{ keys: MyKeys }>(deps.fetch, '/api/keys/me');
   if (!mine) return NOTHING;
   const opened = await deps.keys.identity(deps.appKey, mine.keys);
   if (!opened.ok) return NOTHING;
@@ -79,7 +79,7 @@ export async function handOn(deps: HandOnDeps): Promise<HandOnResult> {
     if (!people.has(accountId)) {
       const found = await read<{ sub: string; keys: PersonKeys }>(
         deps.fetch,
-        `/api/keys/core/people/${encodeURIComponent(accountId)}`,
+        `/api/keys/people/${encodeURIComponent(accountId)}`,
       );
       people.set(accountId, found ? await deps.keys.checkPerson(found.keys) : undefined);
     }

@@ -20,7 +20,7 @@ import { dbAll } from '../db/exec';
 import { testTarget } from '../db/test-support';
 import { openStoreBesideAuth } from '../sync/test-support';
 import { applyOp } from '../workspaces/apply';
-import { myCoreKeys, theirCoreKeys } from '../workspaces/core-keys';
+import { type PeopleKeysDeps, myKeys, theirKeys } from '../workspaces/people-keys';
 import { getKeyRecords, grantsFor, waitingFor } from '../workspaces/key-records';
 import { tablesOf } from '../workspaces/tables';
 import { parseOp } from '../workspaces/validate';
@@ -76,8 +76,15 @@ afterAll(async () => {
   await t.close();
 });
 
-const deps = () => ({
-  sovereign: () => sovereign,
+/** Suite mode's: people's keys from core. */
+const deps = (): PeopleKeysDeps => ({
+  source: async () => ({ kind: 'core', sovereign }),
+  authStore: async () => t.store,
+  database: async () => database,
+});
+/** Standalone's: people's keys from Tusk's own vault, and no core at all. */
+const alone = (): PeopleKeysDeps => ({
+  source: async () => ({ kind: 'vault', vault: vaultOf(t.store), clientId: CLIENT_ID }),
   authStore: async () => t.store,
   database: async () => database,
 });
@@ -178,7 +185,7 @@ const op = (value: Record<string, unknown>) => {
 };
 
 /** A person's open Tusk: the keyrings it holds, and `handOn` over Tusk's own routes and operations, as `ContentKeysProvider` runs it. */
-function page(who: Someone) {
+function page(who: Someone, keysFrom: () => PeopleKeysDeps = deps) {
   const rings = new Map<string, Keyring>();
   const kept = new Map<string, unknown>();
   const keys = appKeys({
@@ -194,9 +201,9 @@ function page(who: Someone) {
   const routes: typeof fetch = async (input) => {
     const path = new URL(String(input), t.settings.url).pathname;
     if (path === '/api/keys/content') return getKeyRecords(who.accountId, database);
-    if (path === '/api/keys/core/me') return myCoreKeys(who.accountId, deps());
-    const other = /^\/api\/keys\/core\/people\/([^/]+)$/.exec(path)?.[1];
-    if (other) return theirCoreKeys(who.accountId, decodeURIComponent(other), deps());
+    if (path === '/api/keys/me') return myKeys(who.accountId, keysFrom());
+    const other = /^\/api\/keys\/people\/([^/]+)$/.exec(path)?.[1];
+    if (other) return theirKeys(who.accountId, decodeURIComponent(other), keysFrom());
     return new Response(null, { status: 404 });
   };
   const send = async (value: Record<string, unknown>) =>
@@ -262,7 +269,7 @@ const same = (a: Keyring | undefined, b: Keyring) =>
   [...a.keys()].join() === [...b.keys()].join() &&
   [...b.keys()].every((epoch) => a.get(epoch)?.join() === b.get(epoch)?.join());
 
-describe(`keys handed on through core (${leg})`, () => {
+describe(`keys handed on (${leg})`, () => {
   it('lets someone added in once a holder has Tusk open, and leaves a person who has not opened Tusk waiting until they have', async () => {
     const [ada, grace, linus] = [
       await someone('ada'),
@@ -320,6 +327,31 @@ describe(`keys handed on through core (${leg})`, () => {
     expect(await waitingFor(database, ada.accountId, Date.now())).toEqual([]);
   });
 
+  it('works the same standalone, with people’s keys from Tusk’s own vault and no core, and nobody sends a link', async () => {
+    const [ada, grace] = [await someone('ada'), await someone('grace')];
+    const w = await sealedWorkspace(ada, [grace]);
+    const [adaPage, gracePage] = [page(ada, alone), page(grace, alone)];
+    adaPage.hold('workspace', w.id, w.ring);
+    // What the vault gives of someone else, to someone handing them a key, is their public keys alone: nothing of their private ones, even wrapped.
+    const theirs = (await (await theirKeys(ada.accountId, grace.accountId, alone())).json()) as {
+      sub: string;
+      keys: Record<string, unknown>;
+    };
+    expect(theirs.sub).toBe(grace.accountId);
+    expect(Object.keys(theirs.keys).sort()).toEqual([
+      'accountSigningKey',
+      'receivingKey',
+      'signature',
+      'signingKey',
+      'sub',
+    ]);
+    expect((await (await myKeys(grace.accountId, alone())).json()).keys.wrapped).toBeDefined();
+    expect(await adaPage.pass()).toEqual({ kept: 0, handed: 1 });
+    expect(await gracePage.pass()).toEqual({ kept: 1, handed: 0 });
+    expect(same(gracePage.rings.get(`workspace:${w.id}`), w.ring)).toBe(true);
+    expect(await waitingFor(database, ada.accountId, Date.now())).toEqual([]);
+  });
+
   it('gives nobody’s keys to someone they are not handing a key to or being handed one by, and none where no core is set', async () => {
     const [ada, grace, outsider] = [
       await someone('ada'),
@@ -329,10 +361,10 @@ describe(`keys handed on through core (${leg})`, () => {
     for (const who of [ada, grace, outsider]) opensTusk(who);
     const w = await sealedWorkspace(ada, [grace]);
     const ask = async (from: Someone, about: Someone) =>
-      (await theirCoreKeys(from.accountId, about.accountId, deps())).status;
+      (await theirKeys(from.accountId, about.accountId, deps())).status;
 
     // Ada holds the key and Grace waits for it: Ada may have Grace's public keys, to hand it to her; Grace has nothing from Ada yet.
-    const graceKeys = await theirCoreKeys(ada.accountId, grace.accountId, deps());
+    const graceKeys = await theirKeys(ada.accountId, grace.accountId, deps());
     expect(graceKeys.status).toBe(200);
     expect(await graceKeys.json()).toMatchObject({
       sub: grace.accountId,
@@ -354,9 +386,9 @@ describe(`keys handed on through core (${leg})`, () => {
     ] as const)
       expect(await ask(from, about), `${from.accountId} ${about.accountId}`).toBe(404);
     // A person's own keys are theirs to have; where no core is set there is nothing to ask.
-    expect((await myCoreKeys(outsider.accountId, deps())).status).toBe(200);
-    const none = { ...deps(), sovereign: () => undefined };
-    expect((await myCoreKeys(ada.accountId, none)).status).toBe(404);
-    expect((await theirCoreKeys(ada.accountId, grace.accountId, none)).status).toBe(404);
+    expect((await myKeys(outsider.accountId, deps())).status).toBe(200);
+    const none: PeopleKeysDeps = { ...deps(), source: async () => undefined };
+    expect((await myKeys(ada.accountId, none)).status).toBe(404);
+    expect((await theirKeys(ada.accountId, grace.accountId, none)).status).toBe(404);
   });
 });

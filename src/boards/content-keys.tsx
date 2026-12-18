@@ -29,8 +29,9 @@ import type { NewKey } from '../workspaces/keys';
  * the app key is open and opened with it, **held in memory and never on the device**, as boards are (§14.7). A new workspace or board gets its key here, in
  * the browser of the person who makes it, with their record of it for the create to carry.
  *
- * `SEAL_NEW` is whether a new workspace or board is sealed. **It is off until the keys can reach the people added to one** (task 20.4, slice (c)): sealed
- * before that, a workspace would be readable by its creator alone. Everything else here works either way, and opens what is sealed.
+ * `SEAL_NEW` is whether a new workspace or board is sealed. Keys now reach the people added to one (`hand-on.ts`, task 20.4 slice (c)); **it stays off
+ * until a sealed card can be moved or cloned to another board** (re-sealed for it in the browser), which the server refuses until then. Everything else
+ * here works either way, and opens what is sealed.
  */
 export const SEAL_NEW = false;
 
@@ -48,7 +49,7 @@ interface ContentKeys {
   keep(scope: KeyScope, scopeId: string, ring: Keyring): Promise<boolean>;
 }
 
-/** How often a page hands keys on, and takes what was handed to it, while it is open (suite mode; task 20.4 slice (c)). */
+/** How often a page hands keys on, and takes what was handed to it, while it is open (both modes; task 20.4 slice (c)). */
 const HAND_ON_MS = 60_000;
 
 async function sendOp(op: Record<string, unknown>): Promise<boolean> {
@@ -74,7 +75,7 @@ export function ContentKeysProvider({
   accountId: string;
   children: ReactNode;
 }) {
-  const { current, core } = useAppKey();
+  const { current, sharing } = useAppKey();
   const { available } = useKey();
   const appKey = current.state === 'open' ? current.key : undefined;
   const rings = useRef(new Map<string, Keyring>());
@@ -149,16 +150,16 @@ export function ContentKeysProvider({
     [accountId, appKey],
   );
 
-  // Suite mode: keys handed on, and taken, in the background, once the records are read (`hand-on.ts`). One pass at a time.
+  // Keys handed on, and taken, in the background, in both modes, once the records are read (`hand-on.ts`). One pass at a time.
   useEffect(() => {
-    if (!appKey || !core || !ready) return undefined;
+    if (!appKey || !sharing || !ready) return undefined;
     let running = false;
     const pass = () => {
       if (running || document.visibilityState !== 'visible') return;
       running = true;
       void handOn({
         accountId,
-        keys: core,
+        keys: sharing,
         appKey,
         fetch: (input, init) => fetch(input, init),
         ringOf: (scope, scopeId) => rings.current.get(at(scope, scopeId)),
@@ -177,7 +178,7 @@ export function ContentKeysProvider({
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', pass);
     };
-  }, [accountId, appKey, core, keep, ready]);
+  }, [accountId, appKey, keep, ready, sharing]);
 
   const value = useMemo(
     () => ({
