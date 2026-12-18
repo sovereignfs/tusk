@@ -74,6 +74,8 @@ backup connection (make them again), and an archived board comes back open.
 - Someone who cannot see a sealed board is answered "not found" for anything they send about it, as for any other board, rather than being told it
   is sealed.
 - A card opened at its own address shows its checklist once the board's keys arrive, instead of "Waiting for its key".
+- A Desk card's new title or description is no longer lost when you go back into the field straight after leaving it: the field
+  keeps what you typed until it is saved on the device.
 
 ## [0.6.0] - 2026-11-23
 

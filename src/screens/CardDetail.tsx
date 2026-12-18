@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useReducer } from 'react';
 import {
   deleteCard,
   restoreCard,
@@ -14,6 +14,7 @@ import { allChecksOf, cardsOf, checksOf, getRow, listsOf } from '../local/store'
 import { useLocal, useSync } from '../sync/react';
 import { Button, FormField, Input, SegmentedControl, Select, Textarea } from '@sovereignfs/ui';
 import { text } from './fields';
+import { draftOf, nextDraft } from './draft';
 import styles from './CardDetail.module.css';
 import { dueOf } from '../actions/due';
 import { readSeries, seriesIdOf, setDueInSeries, setRepeat, stopRepeat } from '../actions/series';
@@ -61,9 +62,8 @@ function Fields({ card, onDeleted }: { card: LocalRow; onDeleted: () => void }) 
   const offerUndo = useUndo();
   const title = text(card, 'title');
   const description = text(card, 'description');
-  const [draftTitle, setDraftTitle] = useState(title);
-  const [draftDescription, setDraftDescription] = useState(description);
-  const [editing, setEditing] = useState<'title' | 'description' | null>(null);
+  const [titleDraft, onTitle] = useReducer(nextDraft, title, draftOf);
+  const [descriptionDraft, onDescription] = useReducer(nextDraft, description, draftOf);
   const status = statusOf(card);
   // A card that repeats says so, in words; setting and changing it is the repeat picker's (task 5.3).
   const seriesId = seriesIdOf(card);
@@ -73,19 +73,16 @@ function Fields({ card, onDeleted }: { card: LocalRow; onDeleted: () => void }) 
   );
   const repeats = readSeries(series?.row);
 
-  // What another device or a sync changed shows here, unless the person is in the middle of typing in that field.
-  useEffect(() => {
-    if (editing !== 'title') setDraftTitle(title);
-  }, [title, editing]);
-  useEffect(() => {
-    if (editing !== 'description') setDraftDescription(description);
-  }, [description, editing]);
+  // What another device or a sync changed shows here, unless the person is typing in that field, or a save of theirs has not reached the
+  // store yet (./draft.ts).
+  useEffect(() => onTitle({ kind: 'stored', value: title }), [title]);
+  useEffect(() => onDescription({ kind: 'stored', value: description }), [description]);
 
-  function save(patch: { title?: string; description?: string }) {
+  /** Writes a field's change, and says whether one was written: a title that was emptied is not a title, and the field shows the card's. */
+  function save(patch: { title?: string; description?: string }): boolean {
     const result = updateCard(card, patch, ids);
     if (result.ok) void client.commit(result.mutation);
-    // A title that was emptied is not a title: it goes back to the one the card has.
-    else if (result.reason === 'title') setDraftTitle(title);
+    return result.ok;
   }
 
   async function choose(next: Status) {
@@ -168,14 +165,13 @@ function Fields({ card, onDeleted }: { card: LocalRow; onDeleted: () => void }) 
         {(field) => (
           <Input
             {...field}
-            value={draftTitle}
+            value={titleDraft.text}
             maxLength={500}
-            onFocus={() => setEditing('title')}
-            onChange={(event) => setDraftTitle(event.target.value)}
-            onBlur={() => {
-              setEditing(null);
-              save({ title: draftTitle });
-            }}
+            onFocus={() => onTitle({ kind: 'focus' })}
+            onChange={(event) => onTitle({ kind: 'type', text: event.target.value })}
+            onBlur={() =>
+              onTitle({ kind: 'blur', saved: save({ title: titleDraft.text }), stored: title })
+            }
             onKeyDown={(event) =>
               event.key === 'Enter' && (event.target as HTMLInputElement).blur()
             }
@@ -186,15 +182,18 @@ function Fields({ card, onDeleted }: { card: LocalRow; onDeleted: () => void }) 
         {(field) => (
           <Textarea
             {...field}
-            value={draftDescription}
+            value={descriptionDraft.text}
             rows={4}
             autoGrow
-            onFocus={() => setEditing('description')}
-            onChange={(event) => setDraftDescription(event.target.value)}
-            onBlur={() => {
-              setEditing(null);
-              save({ description: draftDescription });
-            }}
+            onFocus={() => onDescription({ kind: 'focus' })}
+            onChange={(event) => onDescription({ kind: 'type', text: event.target.value })}
+            onBlur={() =>
+              onDescription({
+                kind: 'blur',
+                saved: save({ description: descriptionDraft.text }),
+                stored: description,
+              })
+            }
           />
         )}
       </FormField>
