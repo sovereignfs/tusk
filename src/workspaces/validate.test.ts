@@ -68,6 +68,7 @@ describe('an operation', () => {
       'key.link',
       'key.unlink',
       'key.rotate',
+      'card.reseal',
     ]);
   });
 

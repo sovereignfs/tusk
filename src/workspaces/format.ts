@@ -69,6 +69,7 @@ export const OPS = [
   'key.link',
   'key.unlink',
   'key.rotate',
+  'card.reseal',
 ] as const;
 export type OpName = (typeof OPS)[number];
 
@@ -235,6 +236,11 @@ export type Op =
       readonly boardId: string;
       readonly listId: string;
       readonly position: string;
+      /**
+       * The labels it has there, chosen in the browser (task 20.4): a sealed label's name is not one the server can compare, so a move to or from a sealed
+       * board names them, made there first if it had to (`label.create`). Absent between two boards that are not sealed: matched by name and colour here.
+       */
+      readonly labelIds?: readonly string[];
     }
   /** A copy below it in its list, as a card of its own under `newId`: title, description, due date, checklist unticked, labels and assignees; not comments. */
   | { readonly op: 'card.clone'; readonly id: string; readonly newId: string }
@@ -286,7 +292,34 @@ export type Op =
       readonly scopeId: string;
       readonly epoch: number;
       readonly record: string;
+    }
+  | {
+      /**
+       * A carried card's content sealed anew for where it is (task 20.4): its title and description, checklist items and comments that are still sealed for
+       * another board or row after a move or a copy, or plain on a sealed board. Only those are taken, so nothing in place is changed by it.
+       */
+      readonly op: 'card.reseal';
+      readonly id: string;
+      readonly rows: readonly ResealRow[];
     };
+
+/** A value of a carried card, sealed for where it is now (`card.reseal`), or plain when its board is not sealed. */
+export interface ResealRow {
+  readonly table: 'card' | 'checklist_item' | 'comment';
+  readonly id: string;
+  readonly column: 'title' | 'description' | 'body';
+  readonly value: string;
+}
+
+/** The rows a page of `card.reseal` takes, and what one read of a carried card gives. */
+export const RESEAL_PAGE = 40;
+
+/** What of a carried card is not in place yet (`GET /api/cards/<id>/carried`): its board's epoch (null when not sealed) and each value as it is stored. */
+export interface Carried {
+  readonly boardId: string;
+  readonly epoch: number | null;
+  readonly rows: readonly ResealRow[];
+}
 
 export type Visibility = 'public' | 'private';
 
@@ -500,6 +533,8 @@ export interface BoardView {
   readonly cards: readonly CardTile[];
   /** What the one asking may do here: only a member changes the board, and an archived one is read-only (§7.2). */
   readonly can: { readonly edit: boolean; readonly admin: boolean; readonly join: boolean };
+  /** For an editor: cards moved or copied here whose content is still sealed for where it was, which their browser seals anew (task 20.4). */
+  readonly carried?: readonly string[];
 }
 
 export interface OpRows {
@@ -714,6 +749,14 @@ export interface MoveTargets {
     readonly name: string;
     readonly lists: readonly { readonly id: string; readonly name: string }[];
     readonly members: readonly string[];
+    /** Whether it is sealed: a card moved there is sealed anew for it, and its labels are chosen in the browser (task 20.4). */
+    readonly sealed: boolean;
+    /** Its labels, so that a card moved there to or from a sealed board keeps the ones it has by name and colour. */
+    readonly labels: readonly {
+      readonly id: string;
+      readonly name: string;
+      readonly color: string;
+    }[];
   }[];
 }
 

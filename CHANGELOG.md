@@ -27,6 +27,8 @@ release after this one no longer reads that key, so open every such Desk once be
 - **Keys handed on**, for workspaces and boards that are sealed (not yet switched on): someone added is let in as soon as anyone who holds the key
   has Tusk open, whether Tusk runs alone or through Sovereign; nobody sends anybody a link. Through Sovereign, Tusk keeps the token Sovereign gives
   each person, sealed, to ask Sovereign for the keys that needs.
+- **Cards moved or copied between encrypted boards** are re-encrypted for where they land, in the background, by the mover's Tusk or, if that is
+  interrupted, by the next editor who opens the board. A move to or from an encrypted board keeps the card's labels by name and colour, as before.
 - **A new key when someone stops reading** a sealed workspace or board (removed, left, a board made private): the next time anyone who still reads it
   has Tusk open, it makes a new key and hands it only to those who still read. What they read before stays theirs.
 - A browser where your key is not open yet (signed in with a passkey, say) asks for your password to unlock it. Changing your password keeps it; after

@@ -30,7 +30,9 @@ import {
   workspaceOf,
 } from './reads';
 import { open, openText, sealText } from './content';
+import { carriedFor } from './carry';
 import { tablesOf } from './tables';
+import { sealedFor } from './testing/sealed';
 import {
   type Role,
   ROLES,
@@ -533,6 +535,28 @@ const OPERATIONS: Row[] = [
     otherwise: 'not_found',
     prepare: (w) => sealBoard(w, w.boards.privateBoard),
   },
+  {
+    // A carried card sealed anew for where it is (task 20.4): its title says it is sealed for another board, so it is not in place on this one, which is
+    // not sealed. An editor of the board takes it back to plain text; anyone else reads it as not found.
+    op: 'card.reseal',
+    build: (w) => ({
+      op: 'card.reseal',
+      id: w.cards.open,
+      rows: [{ table: 'card', id: w.cards.open, column: 'title', value: 'Open one' }],
+    }),
+    may: ['boardOwner', 'boardMember'],
+    otherwise: 'not_found',
+    prepare: async (w) => {
+      const t = tablesOf(database);
+      const elsewhere = sealedFor('board', w.boards.privateBoard, 'card', w.cards.open, 'title');
+      await dbAll(
+        database,
+        sql`UPDATE ${t.card} SET title = ${sealText('card', w.cards.open, 'title', elsewhere)}, carried_at = ${NOW}
+            WHERE id = ${w.cards.open} RETURNING id`,
+      );
+    },
+  },
+
   {
     // A holder who can read it hands its keys to someone else who can: here the workspace's plain member, who reads the public board. Every role holds a
     // record, so that what decides is who can read it; the member is refused as their own recipient.
@@ -1547,6 +1571,32 @@ describe(`the roles (${leg})`, () => {
         rows: { card: { hasDescription: false } },
       });
       expect((await cardDetail(database, w.accounts.member, w.cards.open))?.description).toBeNull();
+    });
+
+    it('gives what is left to seal of a carried card to an editor of its board, and to nobody else', async () => {
+      const w = await seedWorld(database);
+      const t = tablesOf(database);
+      const elsewhere = sealedFor('board', w.boards.privateBoard, 'card', w.cards.open, 'title');
+      // Not carried: nothing to do, for an editor; not there, for anyone else.
+      expect(await carriedFor(database, w.accounts.boardMember, w.cards.open)).toMatchObject({
+        rows: [],
+      });
+      await dbAll(
+        database,
+        sql`UPDATE ${t.card} SET title = ${sealText('card', w.cards.open, 'title', elsewhere)}, carried_at = ${NOW}
+            WHERE id = ${w.cards.open} RETURNING id`,
+      );
+      for (const role of ROLES) {
+        const read = await carriedFor(database, w.accounts[role], w.cards.open);
+        if (role === 'boardOwner' || role === 'boardMember')
+          expect(read).toEqual({
+            boardId: w.boards.publicBoard,
+            epoch: null,
+            rows: [{ table: 'card', id: w.cards.open, column: 'title', value: elsewhere }],
+          });
+        else expect(read).toBeUndefined();
+      }
+      expect(await carriedFor(database, w.accounts.boardOwner, id())).toBeUndefined();
     });
 
     it('reads a card for whoever can see its board, an archived one too, and for nobody else', async () => {

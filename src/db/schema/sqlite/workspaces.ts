@@ -109,6 +109,11 @@ export const card = sqliteTable(
     position: position('position').notNull(),
     /** When it was archived, or null (§15.8). */
     archivedAt: epochMs('archived_at'),
+    /**
+     * When it was moved or copied to or within a sealed board and some of its content is still sealed for where it was (task 20.4): the browser of
+     * an editor seals it anew (`card.reseal`), and this is cleared once nothing is left. Null otherwise.
+     */
+    carriedAt: epochMs('carried_at'),
     createdBy: ref('created_by').notNull(),
     createdAt: epochMs('created_at').notNull(),
     updatedAt: epochMs('updated_at').notNull(),

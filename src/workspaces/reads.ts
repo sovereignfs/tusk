@@ -244,8 +244,16 @@ export async function readBoard(
   for (const row of assigned)
     assigneesOf.set(row.cardId, [...(assigneesOf.get(row.cardId) ?? []), row.accountId]);
   const board = toBoard(raw);
+  const editable = Boolean(Number(raw.canEdit)) && !board.archived;
+  const carriedCards = editable
+    ? await dbAll<{ id: string }>(
+        database,
+        sql`SELECT id FROM ${tablesOf(database).card} WHERE board_id = ${board.id} AND carried_at IS NOT NULL ORDER BY carried_at, id LIMIT 50`,
+      )
+    : [];
   return {
     board,
+    ...(carriedCards.length > 0 ? { carried: carriedCards.map((row) => row.id) } : {}),
     labels: labels.map((label) => ({
       ...label,
       name: openText('label', label.id, 'name', label.name),
@@ -637,14 +645,18 @@ export async function moveTargets(
     sql`SELECT workspace_id AS "workspaceId" FROM ${t.board} WHERE id = ${boardId} AND id IN ${boardsVisibleTo(database, accountId)}`,
   );
   if (!here) return undefined;
-  const boardRows = await dbAll<{ id: string; name: string }>(
+  const boardRows = await dbAll<{ id: string; name: string; epoch: number | string | null }>(
     database,
-    sql`SELECT id, name FROM ${t.board}
+    sql`SELECT id, name, key_epoch AS epoch FROM ${t.board}
         WHERE workspace_id = ${here.workspaceId} AND id <> ${boardId} AND id IN ${boardsEditableBy(database, accountId)}
         ${sql.raw(nameOrderSql('name', 'id'))} ${operatorRing() ? sql`` : sql`LIMIT ${WORKSPACE_LIMITS.boardsPerWorkspace}`}`,
   );
   const boards = inNameOrder(
-    boardRows.map((row) => ({ id: row.id, name: openText('board', row.id, 'name', row.name) })),
+    boardRows.map((row) => ({
+      id: row.id,
+      name: openText('board', row.id, 'name', row.name),
+      sealed: row.epoch !== null,
+    })),
     (row) => row.name,
     WORKSPACE_LIMITS.boardsPerWorkspace,
   );
@@ -660,10 +672,24 @@ export async function moveTargets(
     sql`SELECT board_id AS "boardId", account_id AS "accountId" FROM ${t.boardMember}
         WHERE board_id IN (SELECT id FROM ${t.board} WHERE workspace_id = ${here.workspaceId} AND id <> ${boardId} AND id IN ${boardsEditableBy(database, accountId)})`,
   );
+  const labels = await dbAll<{ id: string; boardId: string; name: string; color: string }>(
+    database,
+    sql`SELECT id, board_id AS "boardId", name, color FROM ${t.label}
+        WHERE board_id IN (SELECT id FROM ${t.board} WHERE workspace_id = ${here.workspaceId} AND id <> ${boardId} AND id IN ${boardsEditableBy(database, accountId)})
+        ORDER BY board_id, created_at, id`,
+  );
   return {
     boards: boards.map((board) => ({
       id: board.id,
       name: board.name,
+      sealed: board.sealed,
+      labels: labels
+        .filter((label) => label.boardId === board.id)
+        .map((label) => ({
+          id: label.id,
+          name: openText('label', label.id, 'name', label.name),
+          color: label.color,
+        })),
       lists: lists
         .filter((list) => list.boardId === board.id)
         .map((list) => ({ id: list.id, name: openText('board_list', list.id, 'name', list.name) })),

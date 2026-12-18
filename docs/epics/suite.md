@@ -120,7 +120,7 @@ made; 20.6 does that with the operator key's removal. A person who lost their ag
 move off age is not tested in a browser, since making an old Desk needs the database; the unit test does it on all three forms. The `key_offered_at`
 column is read by nothing and stays, as a released column does.
 
-#### ⏳ 20.4 — Workspace and board keys
+#### ✅ 20.4 — Workspace and board keys
 
 **Goal:** a workspace's content is sealed with keys only its people hold.
 
@@ -208,6 +208,24 @@ record, grant and link of someone who no longer reads the container, and every g
 write under an older one is refused as stale until the writer's Tusk is handed the new one. In the role matrix; tested on the statements and, with real
 keys, a removal end to end. **Left out:** the removing dialog does not yet say that what the removed person already read stays theirs (RFC §3.3); and a
 board's writes between the removal and the next pass of a holder are sealed under the old epoch.
+
+**A card carried between boards, done as:** a card moved to or from a sealed board, or copied on one, **keeps its content in the form it had until an
+editor's browser seals it anew for where it is**: one operation could not carry it all (a card may have a thousand comments, and an operation is 64 KiB).
+The server knows what is not in place from the form alone, which names the board, row and column a value was sealed for (`src/workspaces/carry.ts`:
+`inPlace`, `carriedRows`); the card is marked (`card.carried_at`, migration `0022`) while anything is left, and a board's read names its carried cards to
+an editor. `GET /api/cards/<id>/carried` gives a page of what is left, and `card.reseal` takes values sealed for this board, row and column at its latest
+epoch (plain, to a board that is not sealed), only for values that are not in place, so nothing in place is changed by it, and clears the mark once nothing
+is left. In the browser (`src/boards/carry.ts`) each value is opened with the key of where it was sealed and sealed for where it is, a page at a time,
+right after the move or the copy and by any editor's browser that opens a board naming a carried card; what it holds no key for is left for one that
+does. **Labels** of a move to or from a sealed board are chosen in the browser, by name and colour, and made there first if missing (`labelIds`); the
+server matches them as before between two boards it can read. The refusal of slice (b) is gone. **Left as it was written:** a moved card's activity and the
+notices naming it, which quote what was said on the board it was on and open for whoever holds that board's key. **Accepted:** until a carried card is
+sealed anew, readers who hold only the new board's key see "Waiting for its key" for what is left, and an editor sealing it could put other text in a
+value that is not in place yet, which the server cannot compare. Tested on the statements, in the role matrix, and with real keys from a move to opened
+there.
+
+**Done as a whole; `SEAL_NEW` stays off until 20.5:** nothing in 20.4 keeps a new workspace or board from being sealed now, but a published board, an
+export and a backup are still made on the server, which cannot read a sealed one. 20.5 moves them to the browser and turns sealing on.
 
 #### 📋 20.5 — Publishing, export, import and backup
 

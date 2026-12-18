@@ -23,24 +23,6 @@ export async function contentRefusal(
   tx: Database,
   request: OpRequest,
 ): Promise<OpRefusal | undefined> {
-  // A card copied or carried to another board takes its content with it, sealed for its old row and board: until the browser seals it anew for where it
-  // goes (task 20.4, before new containers are sealed), a sealed card is neither cloned nor moved, and nothing is carried into a sealed board.
-  if (request.op === 'card.clone' || request.op === 'card.moveToBoard') {
-    const t = tablesOf(tx);
-    const from = await found(
-      tx,
-      sql`SELECT b.id AS id, b.key_epoch AS epoch FROM ${t.card} c JOIN ${t.board} b ON b.id = c.board_id WHERE c.id = ${request.id}`,
-    );
-    if (from?.epoch != null) return 'invalid';
-    if (request.op === 'card.moveToBoard') {
-      const to = await found(
-        tx,
-        sql`SELECT id, key_epoch AS epoch FROM ${t.board} WHERE id = ${request.boardId}`,
-      );
-      if (to?.epoch != null) return 'invalid';
-    }
-    return undefined;
-  }
   const args = SEALED_ARGS[request.op];
   if (!args) return undefined;
   const values = request as unknown as Record<string, unknown>;

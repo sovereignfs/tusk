@@ -6,6 +6,7 @@ import { testTarget } from '../db/test-support';
 import { openStoreBesideAuth } from '../sync/test-support';
 import { applyOp } from './apply';
 import { activityOfCard } from './activity-reads';
+import { carriedFor } from './carry';
 import { openText } from './content';
 import type { OpResult } from './format';
 import { SEALED_ARGS } from './sealed-args';
@@ -270,50 +271,293 @@ describe(`activity of a sealed board (${leg})`, () => {
 });
 
 describe(`a card carried between boards (${leg})`, () => {
-  it('is not cloned or moved while it is sealed, nor moved into a sealed board, until it can be sealed anew for where it goes', async () => {
+  /** A second board in the same workspace: sealed (with its key) or not. */
+  async function boardBeside(w: string, sealed: boolean) {
+    const b = id();
+    const backlog = id();
+    expect(
+      refusal(
+        await run({
+          op: 'board.create',
+          id: b,
+          workspaceId: w,
+          name: sealed ? sealedFor('board', b, 'board', b, 'name') : 'Plain board',
+          color: '#16a34a',
+          backlogId: backlog,
+          backlogName: sealed ? sealedFor('board', b, 'board_list', backlog, 'name') : 'Backlog',
+          ...(sealed ? { key: { epoch: 1, record } } : {}),
+        }),
+      ),
+    ).toBe('applied');
+    return { b, backlog };
+  }
+  const carried = async (card: string) =>
+    (await carriedFor(database, ada, card))?.rows.map((each) => `${each.table}.${each.column}`);
+  const mark = async (card: string) =>
+    (
+      await dbGet<{ at: number | string | null }>(
+        database,
+        sql`SELECT carried_at AS at FROM ${tablesOf(database).card} WHERE id = ${card}`,
+      )
+    )?.at ?? null;
+
+  it('keeps its content as it was until an editor seals it anew for where it is, and takes nothing else', async () => {
+    const from = await sealedBoard();
+    const to = await boardBeside(from.w, true);
+    const item = id();
+    const comment = id();
+    expect(
+      refusal(
+        await run({
+          op: 'item.add',
+          id: item,
+          cardId: from.card,
+          title: sealedFor('board', from.b, 'checklist_item', item, 'title'),
+          position: 'a0',
+        }),
+      ),
+    ).toBe('applied');
+    expect(
+      refusal(
+        await run({
+          op: 'comment.add',
+          id: comment,
+          cardId: from.card,
+          body: sealedFor('board', from.b, 'comment', comment, 'body'),
+        }),
+      ),
+    ).toBe('applied');
+    const move = {
+      op: 'card.moveToBoard',
+      id: from.card,
+      boardId: to.b,
+      listId: to.backlog,
+      position: 'a1',
+    };
+    // To a sealed board, the labels it has there are the browser's to name; a label of another board is not one of them.
+    expect(refusal(await run(move))).toBe('invalid');
+    const theirs = id();
+    await run({
+      op: 'label.create',
+      id: theirs,
+      boardId: from.b,
+      name: sealedFor('board', from.b, 'label', theirs, 'name'),
+      color: '#16a34a',
+    });
+    expect(refusal(await run({ ...move, labelIds: [theirs] }))).toBe('not_found');
+    const there = id();
+    await run({
+      op: 'label.create',
+      id: there,
+      boardId: to.b,
+      name: sealedFor('board', to.b, 'label', there, 'name'),
+      color: '#16a34a',
+    });
+    expect(refusal(await run({ ...move, labelIds: [there] }))).toBe('applied');
+    expect(await carried(from.card)).toEqual([
+      'card.title',
+      'checklist_item.title',
+      'comment.body',
+    ]);
+    expect(await mark(from.card)).not.toBeNull();
+
+    const reseal = (rows: { table: string; id: string; column: string; value: string }[]) =>
+      run({ op: 'card.reseal', id: from.card, rows });
+    // Sealed for the board it came from, or under an epoch the board is not at: refused.
+    expect(
+      refusal(
+        await reseal([
+          {
+            table: 'card',
+            id: from.card,
+            column: 'title',
+            value: sealedFor('board', from.b, 'card', from.card, 'title'),
+          },
+        ]),
+      ),
+    ).toBe('invalid');
+    expect(
+      refusal(
+        await reseal([
+          {
+            table: 'card',
+            id: from.card,
+            column: 'title',
+            value: sealedFor('board', to.b, 'card', from.card, 'title', 2),
+          },
+        ]),
+      ),
+    ).toBe('stale');
+    // Plain text, on a sealed board: refused.
+    expect(
+      refusal(await reseal([{ table: 'card', id: from.card, column: 'title', value: 'Plain' }])),
+    ).toBe('invalid');
+    expect(
+      refusal(
+        await reseal([
+          {
+            table: 'card',
+            id: from.card,
+            column: 'title',
+            value: sealedFor('board', to.b, 'card', from.card, 'title'),
+          },
+          {
+            table: 'checklist_item',
+            id: item,
+            column: 'title',
+            value: sealedFor('board', to.b, 'checklist_item', item, 'title'),
+          },
+        ]),
+      ),
+    ).toBe('applied');
+    expect(await carried(from.card)).toEqual(['comment.body']);
+    expect(await mark(from.card)).not.toBeNull();
+    expect(
+      refusal(
+        await reseal([
+          {
+            table: 'comment',
+            id: comment,
+            column: 'body',
+            value: sealedFor('board', to.b, 'comment', comment, 'body'),
+          },
+        ]),
+      ),
+    ).toBe('applied');
+    expect(await carried(from.card)).toEqual([]);
+    expect(await mark(from.card)).toBeNull();
+    // Nothing is left: what is in place is not taken again.
+    expect(
+      refusal(
+        await reseal([
+          {
+            table: 'card',
+            id: from.card,
+            column: 'title',
+            value: sealedFor('board', to.b, 'card', from.card, 'title'),
+          },
+        ]),
+      ),
+    ).toBe('not_found');
+    const labels = await dbAll<{ label: string }>(
+      database,
+      sql`SELECT label_id AS label FROM ${tablesOf(database).cardLabel} WHERE card_id = ${from.card}`,
+    );
+    expect(labels.map((each) => each.label)).toEqual([there]);
+
+    // A copy holds what was sealed for the card it was copied from, until it is sealed for its own rows.
+    const copy = id();
+    expect(refusal(await run({ op: 'card.clone', id: from.card, newId: copy }))).toBe('applied');
+    expect(await carried(copy)).toEqual(['card.title', 'checklist_item.title']);
+    const [copiedItem] =
+      (await carriedFor(database, ada, copy))?.rows.filter(
+        (each) => each.table === 'checklist_item',
+      ) ?? [];
+    expect(
+      refusal(
+        await run({
+          op: 'card.reseal',
+          id: copy,
+          rows: [
+            {
+              table: 'card',
+              id: copy,
+              column: 'title',
+              value: sealedFor('board', to.b, 'card', copy, 'title'),
+            },
+            {
+              table: 'checklist_item',
+              id: copiedItem?.id,
+              column: 'title',
+              value: sealedFor('board', to.b, 'checklist_item', copiedItem?.id ?? '', 'title'),
+            },
+          ],
+        }),
+      ),
+    ).toBe('applied');
+    expect(await mark(copy)).toBeNull();
+  });
+
+  it('goes between a sealed board and a plain one in the form of where it lands', async () => {
     const sealed = await sealedBoard();
-    const other = await sealedBoard();
-    expect(refusal(await run({ op: 'card.clone', id: sealed.card, newId: id() }))).toBe('invalid');
+    const plain = await boardBeside(sealed.w, false);
+    // Sealed, to a plain board: sealed values there are taken back to plain text.
     expect(
       refusal(
         await run({
           op: 'card.moveToBoard',
           id: sealed.card,
-          boardId: other.b,
-          listId: other.backlog,
+          boardId: plain.b,
+          listId: plain.backlog,
           position: 'a1',
+          labelIds: [],
+        }),
+      ),
+    ).toBe('applied');
+    expect(await carried(sealed.card)).toEqual(['card.title']);
+    expect(
+      refusal(
+        await run({
+          op: 'card.reseal',
+          id: sealed.card,
+          rows: [
+            {
+              table: 'card',
+              id: sealed.card,
+              column: 'title',
+              value: sealedFor('board', plain.b, 'card', sealed.card, 'title'),
+            },
+          ],
         }),
       ),
     ).toBe('invalid');
-    // A plain card, into a sealed board.
-    const w = id();
-    const b = id();
+    expect(
+      refusal(
+        await run({
+          op: 'card.reseal',
+          id: sealed.card,
+          rows: [{ table: 'card', id: sealed.card, column: 'title', value: 'In the open' }],
+        }),
+      ),
+    ).toBe('applied');
+    expect(await mark(sealed.card)).toBeNull();
+    // Plain, into a sealed board: carried until sealed.
+    expect(
+      refusal(
+        await run({
+          op: 'card.moveToBoard',
+          id: sealed.card,
+          boardId: sealed.b,
+          listId: sealed.backlog,
+          position: 'a2',
+          labelIds: [],
+        }),
+      ),
+    ).toBe('applied');
+    expect(await carried(sealed.card)).toEqual(['card.title']);
+    // Between two plain boards nothing is carried, and the labels are matched here as they always were.
+    const other = await boardBeside(sealed.w, false);
     const card = id();
-    await run({ op: 'workspace.create', id: w, name: 'Plain' });
-    await run({ op: 'board.create', id: b, workspaceId: w, name: 'Plain board', color: '#16a34a' });
-    const list = await dbGet<{ id: string }>(
-      database,
-      sql`SELECT id FROM ${tablesOf(database).boardList} WHERE board_id = ${b}`,
-    );
     await run({
       op: 'card.create',
       id: card,
-      listId: list?.id,
+      listId: plain.backlog,
       title: 'Plain card',
       position: 'a0',
     });
-    expect(refusal(await run({ op: 'card.clone', id: card, newId: id() }))).toBe('applied');
     expect(
       refusal(
         await run({
           op: 'card.moveToBoard',
           id: card,
-          boardId: sealed.b,
-          listId: sealed.backlog,
-          position: 'a1',
+          boardId: other.b,
+          listId: other.backlog,
+          position: 'a0',
         }),
       ),
-    ).toBe('invalid');
+    ).toBe('applied');
+    expect(await carried(card)).toEqual([]);
+    expect(await mark(card)).toBeNull();
   });
 });
 

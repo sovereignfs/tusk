@@ -63,6 +63,7 @@ export function showing(
     case 'key.link':
     case 'key.unlink':
     case 'key.rotate':
+    case 'card.reseal':
     case 'board.publish':
     case 'board.unpublish':
     case 'board.update':

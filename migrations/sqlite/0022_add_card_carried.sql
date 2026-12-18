@@ -1,0 +1,1 @@
+ALTER TABLE `card` ADD `carried_at` integer;

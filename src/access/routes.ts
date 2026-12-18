@@ -57,6 +57,7 @@ export const ROUTES: RouteRule[] = [
   { route: '/api/workspaces/[id]/boards', methods: { GET: { kind: 'account' } } },
   { route: '/api/cards/[id]/comments', methods: { GET: { kind: 'account' } } },
   { route: '/api/cards/[id]', methods: { GET: { kind: 'account' } } },
+  { route: '/api/cards/[id]/carried', methods: { GET: { kind: 'account' } } },
   { route: '/api/boards', methods: { GET: { kind: 'account' } } },
   { route: '/api/settings', methods: { GET: { kind: 'account' }, PATCH: { kind: 'account' } } },
   // A device turns Web Push on or off for the signed-in account (DESIGN.md §25.2).

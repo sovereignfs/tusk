@@ -29,9 +29,9 @@ import type { NewKey } from '../workspaces/keys';
  * the app key is open and opened with it, **held in memory and never on the device**, as boards are (§14.7). A new workspace or board gets its key here, in
  * the browser of the person who makes it, with their record of it for the create to carry.
  *
- * `SEAL_NEW` is whether a new workspace or board is sealed. Keys now reach the people added to one (`hand-on.ts`, task 20.4 slice (c)); **it stays off
- * until a sealed card can be moved or cloned to another board** (re-sealed for it in the browser), which the server refuses until then. Everything else
- * here works either way, and opens what is sealed.
+ * `SEAL_NEW` is whether a new workspace or board is sealed. Everything of task 20.4 is in place (keys handed on, new epochs, a carried card sealed anew);
+ * **it stays off until task 20.5**, which moves publishing, export and backup to the browser: until then the server makes them and cannot read a sealed
+ * board. Everything else here works either way, and opens what is sealed.
  */
 export const SEAL_NEW = false;
 

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { hasSealed, maskTree } from '../cipher/open-tree';
 import type { BoardView, Op, OpRefusal, OpResult } from '../workspaces/format';
 import { sealOp } from '../workspaces/seal-op';
+import { resealCard, sendOp } from './carry';
 import { settled, showingBoard } from './board-optimistic';
 import { useContentKeys, useOpen } from './content-keys';
 
@@ -99,6 +100,28 @@ export function useBoard(
     }
   }, [adopt, id, open]);
 
+  /**
+   * Cards moved or copied here whose content is still sealed for where it was, sealed anew by this browser where it holds the keys (task 20.4): once each in
+   * a page's life, after a move or a copy of its own, or when the board's read names them. The board is read again after, to show what was sealed.
+   */
+  const carrying = useRef(new Set<string>());
+  const carry = useCallback(
+    async (cards: readonly string[]) => {
+      let sealed = 0;
+      for (const card of cards) {
+        if (carrying.current.has(card)) continue;
+        carrying.current.add(card);
+        sealed += (await resealCard(card, { fetch, ringOf, send: sendOp })).sealed;
+      }
+      if (sealed > 0 && pending.current === 0) await reload();
+    },
+    [reload, ringOf],
+  );
+  const carriedNow = view.carried;
+  useEffect(() => {
+    if (carriedNow && carriedNow.length > 0) void carry(carriedNow);
+  }, [carriedNow, carry]);
+
   // The board the server rendered, opened; and opened again when a key arrives, by reading it afresh, once nothing of ours is on its way.
   useEffect(() => {
     if (!sealedLast.current || pending.current > 0) return;
@@ -133,6 +156,9 @@ export function useBoard(
             // These change what the person may do here (archiving, joining, leaving, being given a role, a board made private), which only the server
             // knows: the board is read again.
             if (CHANGES_WHAT_I_MAY.has(op.op)) await reload();
+            // A card moved or copied takes its content as it was: sealed anew for where it is now, in the background.
+            if (op.op === 'card.clone' || op.op === 'card.moveToBoard')
+              void carry([op.op === 'card.clone' ? op.newId : op.id]);
             // Nothing else waits: the screen is the server's, with the row it sent in place of the guess.
             if (pending.current === 0) setView(confirmed.current);
             else setView((now) => settled(now, op, result.rows));
@@ -152,7 +178,7 @@ export function useBoard(
       else await reload();
       return false;
     },
-    [id, open, reload, ringOf],
+    [carry, id, open, reload, ringOf],
   );
 
   const perform = useCallback(

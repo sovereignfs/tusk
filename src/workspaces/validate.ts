@@ -10,7 +10,15 @@ import {
 } from '../access/parse';
 import { HEX_COLOR } from '../lists/colors';
 import { isPosition } from '../position';
-import { OPS, type OpName, type OpRequest, TOKEN_PATTERN, WORKSPACE_LIMITS } from './format';
+import {
+  OPS,
+  type OpName,
+  type OpRequest,
+  RESEAL_PAGE,
+  type ResealRow,
+  TOKEN_PATTERN,
+  WORKSPACE_LIMITS,
+} from './format';
 import { isSealedContent } from '../cipher/sealed-form';
 import { KEY_RECORD, parseNewKey } from './keys';
 
@@ -87,7 +95,7 @@ export const ARGUMENTS: Record<OpName, readonly string[]> = {
   'comment.add': ['id', 'cardId', 'body'],
   'comment.edit': ['id', 'body'],
   'comment.delete': ['id'],
-  'card.moveToBoard': ['id', 'boardId', 'listId', 'position'],
+  'card.moveToBoard': ['id', 'boardId', 'listId', 'position', 'labelIds'],
   'card.clone': ['id', 'newId'],
   'board.publish': ['id'],
   'board.unpublish': ['id'],
@@ -96,6 +104,7 @@ export const ARGUMENTS: Record<OpName, readonly string[]> = {
   'key.link': ['scope', 'scopeId', 'accountId', 'token', 'epoch', 'record'],
   'key.unlink': ['scope', 'scopeId', 'accountId'],
   'key.rotate': ['scope', 'scopeId', 'epoch', 'record'],
+  'card.reseal': ['id', 'rows'],
 };
 
 /** A comment is text with its line breaks, kept as written; a blank one is not a comment. */
@@ -125,6 +134,15 @@ const POSITION: Parser<string> = (value) =>
   typeof value === 'string' && value.length <= WORKSPACE_LIMITS.positionChars && isPosition(value)
     ? { ok: true, value }
     : { ok: false, reason: 'not a position' };
+
+/** What a row of `card.reseal` may be: a card's title or description, an item's title or a comment's body, each as its own operation takes it. */
+const RESEAL_COLUMNS: Record<string, Parser<string>> = {
+  'card.title': TITLE,
+  'card.description': DESCRIPTION,
+  'checklist_item.title': TITLE,
+  'comment.body': COMMENT,
+};
+const RESEAL_KEYS = ['table', 'id', 'column', 'value'];
 
 const ROLE = oneOf('owner', 'member');
 /** An address as a person types it: one @ with something either side, no space. Whether it belongs to an account is the server's to say. */
@@ -609,6 +627,20 @@ export function parseOp(value: unknown): Parsed<OpRequest> {
       if (!id.ok || !boardId.ok || !listId.ok) return no('not an id');
       const position = POSITION(value.position);
       if (!position.ok) return no('position: not a position');
+      let labelIds: string[] | undefined;
+      if (value.labelIds !== undefined) {
+        if (
+          !Array.isArray(value.labelIds) ||
+          value.labelIds.length > WORKSPACE_LIMITS.labelsPerBoard
+        )
+          return no('labelIds: not labels');
+        labelIds = [];
+        for (const each of value.labelIds) {
+          const label = uuid(each);
+          if (!label.ok || labelIds.includes(label.value)) return no('labelIds: not labels');
+          labelIds.push(label.value);
+        }
+      }
       return {
         ok: true,
         value: {
@@ -618,8 +650,35 @@ export function parseOp(value: unknown): Parsed<OpRequest> {
           boardId: boardId.value,
           listId: listId.value,
           position: position.value,
+          ...(labelIds ? { labelIds } : {}),
         },
       };
+    }
+    case 'card.reseal': {
+      const id = uuid(value.id);
+      if (!id.ok) return no('not an id');
+      if (!Array.isArray(value.rows) || value.rows.length === 0 || value.rows.length > RESEAL_PAGE)
+        return no('rows: not rows');
+      const rows: ResealRow[] = [];
+      for (const each of value.rows as unknown[]) {
+        if (!isRecord(each) || Object.keys(each).some((key) => !RESEAL_KEYS.includes(key)))
+          return no('rows: not a row');
+        const row = uuid(each.id);
+        if (!row.ok) return no('rows: not an id');
+        const parser = RESEAL_COLUMNS[`${String(each.table)}.${String(each.column)}`];
+        if (!parser) return no('rows: not a column');
+        const parsed = parser(each.value);
+        if (!parsed.ok) return no(`rows: ${parsed.reason}`);
+        if (rows.some((other) => other.id === row.value && other.column === each.column))
+          return no('rows: twice');
+        rows.push({
+          table: each.table as ResealRow['table'],
+          id: row.value,
+          column: each.column as ResealRow['column'],
+          value: parsed.value,
+        });
+      }
+      return { ok: true, value: { opId: opId.value, op: kind, id: id.value, rows } };
     }
     case 'card.clone': {
       const id = uuid(value.id);
