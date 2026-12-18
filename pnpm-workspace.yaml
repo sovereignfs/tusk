@@ -20,6 +20,10 @@ supportedArchitectures:
 # A release of a package younger than pnpm's minimum age is installed only by being listed here. These two are ours and exact-pinned, and
 # are listed in the commit that bumps them; any other needs an argument.
 minimumReleaseAgeExclude:
+  # Ours, exact, released 2026-12-18 with the fake core's key release (sovereignfs/sovereign#88).
+  - '@sovereignfs/sdk@2.13.0'
+  - '@sovereignfs/auth@0.8.0'
+  - '@sovereignfs/ui@0.111.2'
   - '@sovereignfs/create@0.27.1'
   - '@sovereignfs/manifest@0.4.0'
   - '@sovereignfs/pwa@0.2.0'

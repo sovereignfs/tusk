@@ -8,6 +8,8 @@ titled `Release vX.Y.Z` is refused without it (RELEASING.md).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-19
+
 **Before upgrading:** `TUSK_AUTH_LOCAL` takes only `true` or `false`, and `1` or `0` now stops Tusk at start: change it or remove it. An instance that
 signs in through Sovereign and also had its own accounts now signs in through Sovereign only, and those accounts can no longer sign in: have their
 people export what they keep in Tusk first (Settings, Data), and import it after signing in through Sovereign.
@@ -61,7 +63,7 @@ backup connection (make them again), and an archived board comes back open.
 - `TUSK_AUTH_LOCAL` is on by default when there is no core. An instance with no way to sign in stops at start, saying so.
 - A published board's page has a script, allowed by the page's nonce and nothing else. An address that leads nowhere is the not-found page, with
   `noindex`, answered with a 200 rather than a 404.
-- On `@sovereignfs/auth` 0.7.0, `@sovereignfs/sdk` 2.12.1 and `@sovereignfs/ui` 0.111.1.
+- On `@sovereignfs/auth` 0.8.0, `@sovereignfs/sdk` 2.13.0 and `@sovereignfs/ui` 0.111.2, with better-auth 1.7.30 and Next.js 16.5.
 
 ### Removed
 
