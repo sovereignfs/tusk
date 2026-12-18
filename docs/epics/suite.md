@@ -284,7 +284,8 @@ checklist item, a comment, a label) exported by the server with no word of it in
 plain file with no record and no sealed value, which validates and imports; a backup of it with no word of it, refused by the server's check as it
 is, restored with the key and not with another key or none; a file with nothing sealed left as it is. Removing the board's record from the export, or
 the refusal of a file that did not fully open, failed them. In Chromium and WebKit, the export, import and backup tests, and a board exported from
-its menu (the file saved by the browser, with the work and no record). **Not yet:** an import of a sealed workspace or board makes plain ones, as
+its menu (the file saved by the browser, with the work and no record), and since 2026-12-18 a whole workspace exported from its settings (two
+sealed boards, each card, no sealed value and no record; it fails when the file is saved as the server sent it). **Not yet:** an import of a sealed workspace or board makes plain ones, as
 every new workspace and board is plain until part 3; part 3 seals what an import makes as it seals what a person makes.
 
 **Part 3, sealing new workspaces and boards, done as:** **`SEAL_NEW` is on:** a workspace or board made by someone whose app key is open on the device

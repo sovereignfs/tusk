@@ -1164,3 +1164,54 @@ test('a board is exported from its menu as a file saved by the browser, with the
   expect(text).not.toContain('keyRecord');
   await cleanUp(page, workspace);
 });
+
+test('a whole workspace is exported from its settings, opened in the browser: every board and card, and nothing sealed or of a key', async ({
+  page,
+}) => {
+  await signedIn(page);
+  const { workspace } = await makeBoard(page, 'First of two');
+  await addCard(page, 'Backlog', 'On the first');
+  // A second board in the same workspace, from the workspace's page.
+  await page.getByRole('link', { name: workspace, exact: true }).first().click();
+  await expect(page).toHaveURL(/\/w\/[0-9a-f-]{36}$/);
+  await page.getByRole('button', { name: 'Create board' }).click();
+  const create = page.getByRole('dialog', { name: 'Create board' });
+  await create.getByLabel('Name').fill('Second of two');
+  await create.getByRole('button', { name: 'Create board' }).click();
+  await expect(page).toHaveURL(/\/b\/[0-9a-f-]{36}$/);
+  await addCard(page, 'Backlog', 'On the second');
+
+  await page.getByRole('link', { name: workspace, exact: true }).first().click();
+  await expect(page).toHaveURL(/\/w\/[0-9a-f-]{36}$/);
+  await page.getByRole('button', { name: 'Workspace settings' }).click();
+  const download = page.waitForEvent('download');
+  await page
+    .getByRole('dialog', { name: 'Workspace settings' })
+    .getByRole('button', { name: 'Export workspace' })
+    .click();
+  const saved = await download;
+  expect(saved.suggestedFilename()).toMatch(/^tusk-workspace-\d{4}-\d{2}-\d{2}\.json$/);
+  const { readFile } = await import('node:fs/promises');
+  const text = await readFile(await saved.path(), 'utf8');
+  const file = JSON.parse(text) as {
+    scope: string;
+    workspace: {
+      name: string;
+      boards: { name: string; lists: { cards: { title: string }[] }[] }[];
+    };
+  };
+  expect(file.scope).toBe('workspace');
+  expect(file.workspace.name).toBe(workspace);
+  const boards = Object.fromEntries(
+    file.workspace.boards.map((board) => [
+      board.name,
+      board.lists.flatMap((list) => list.cards.map((card) => card.title)),
+    ]),
+  );
+  expect(boards).toEqual({ 'First of two': ['On the first'], 'Second of two': ['On the second'] });
+  // Opened before it was saved: no sealed value (`b1.`) and no record of a key is left in it.
+  expect(text).not.toContain('keyRecord');
+  expect(text).not.toMatch(/"b1\./);
+  await page.keyboard.press('Escape');
+  await cleanUp(page, workspace);
+});
