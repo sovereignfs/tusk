@@ -345,10 +345,37 @@ the operator key moves to the Desk key as a plain one does. **Age's reader goes*
 
 **Accepts when:** the auth store holds no plain name or address, and sign-in, reset and adding a person by address still work.
 
-#### 📋 20.8 — The marker test, and a security review
+#### ✅ 20.8 — The marker test, and a security review
 
 **Goal:** what the server holds is checked for content on all three databases, and the release is reviewed.
 
 **Design:** RFC 0001 §8; `encrypting-an-app.md`. **Depends on:** 20.3–20.7.
 
 **Accepts when:** the marker test passes on sqld, a file and PostgreSQL, and the review's findings are fixed or written down.
+
+**Done (2026-12-18)**, before 20.7, which waits on `@sovereignfs/auth`: the marker test leaves a person's name and address out, since they are not
+content in this release.
+
+- **The marker test** (`src/encryption/marker.test.ts`): a random marker in everything a person writes, as the browser writes it, sealed with real
+  keys. A sealed Desk (a list, a card renamed and described, a checklist item) through a device and the server's sync; a sealed workspace and board
+  through `applyOp` with every operation that writes content (`sealed-args.ts`: created, renamed, described, a list, a card, a checklist item, a
+  comment edited, a label changed), the card labelled and moved, a second person added and assigned (activity and notices), and the board published.
+  Then **every row of every table**, in the app's store and the auth store (one schema on PostgreSQL, searched once), is searched for the marker as
+  text, as hex and as base64 and base64url at each alignment: none is found, and nor is the published address's secret. A second case writes a
+  marker into a workspace with no key and finds it, and finds the marker inside hex and base64 at each alignment, so that finding none means
+  something. Tusk stores no files, so the database is all there is. **It passes on the file, sqld and PostgreSQL.**
+- **The review** read what epic 20 adds to the server: the routes (`/api/keys/vault`, `/content`, `/me`, `/people/<accountId>`, `/links/<token>`,
+  `/api/cards/<id>/carried`, `/keys/return`, `/p/<token>`), the key operations, the content check and what the server logs. Each route finds the
+  session first and decides in its statement; a refusal reads as not found; another person's keys go only to someone handing them a key or being
+  handed one, and only their public keys; the key release's return path is the SDK's, kept on the device and held to a path of this site; nothing the
+  server logs carries content. **No new defect.** What it found that stays, written down rather than fixed:
+  - **A stolen session reads its own wrapped keys from the vault**, and can guess the password against them away from the server: the SDK's vault, as
+    in Shopper and core. The session cookie's protections are what hold it.
+  - **Standalone trusts Tusk's server for people's public keys** (amendment 2). The SDK keeps the first key it sees for a person and refuses a later
+    change, so a swap is caught once someone has been seen; a person's keys changing (a new account key at core) is not yet acted on, and nobody is
+    asked whether to trust it.
+  - **An editor sealing a carried card anew could put other text in it** (20.4): the server cannot compare what it cannot read.
+  - **Someone removed keeps what they already read**, and until a reader still on the board has Tusk open, writes go under the old key (20.4 slice (d));
+    the removal dialog does not say so yet.
+  - **A published address is the key:** whoever has the link reads the board, and a browser's history keeps it. Unpublishing takes the address away.
+  - **Names and addresses** are in the auth store as written, until 20.7.

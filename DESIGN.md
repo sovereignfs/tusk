@@ -1433,7 +1433,8 @@ docker run -v tusk:/data -e TUSK_DB_DIALECT=sqlite -e TUSK_SQLITE_URL=file:/data
 - **The Desk's sync** with simulated devices: several local stores, one server, random orderings of offline edits, asserting that all converge.
 - **The workspace roles** as a matrix: an owner, a member, a board member, a viewer and an outsider, each sending every kind of operation and read, with
   the expected answer for each written once and checked against all of them.
-- **Encryption:** the server is checked to never hold a plain Desk field for a personal-key account, by reading its tables after a full journey.
+- **Encryption:** the marker test (`src/encryption/marker.test.ts`, on all three databases): a random marker in everything a person writes, sealed as
+  the browser seals it, and then searched for in every row of every table of both stores, as text, hex and base64. It is found nowhere.
 - **Sign-in** against the fake Sovereign (§6). **Core's notices** against `createFakeCore` from `@sovereignfs/sdk/testing`.
 - **Backups** against `MemoryProvider`. **Recurrence** with property tests under more than one `TZ`. **Time** by passing it in.
 - **Playwright,** in Chromium and WebKit, including with the network off for the Desk, and two signed-in people on one board. **The iOS Simulator** for
