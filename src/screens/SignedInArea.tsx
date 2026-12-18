@@ -18,6 +18,7 @@ import { ReminderSync } from '../reminders/ReminderSync';
 import { KeyProvider } from './KeyContext';
 import { AppKeyProvider } from '../appkey/keys';
 import { KeyPrompt } from '../appkey/KeyPrompt';
+import { ChangedKeys } from './ChangedKeys';
 import type { PageKeySource } from '../appkey/source';
 import { NotificationsProvider } from '../inbox/notifications';
 import { NotificationBell } from './NotificationBell';
@@ -70,6 +71,8 @@ export function SignedInArea({
                   >
                     {/* The app key, when it is locked and there is a network to unlock it with. */}
                     <KeyPrompt />
+                    {/* Someone whose keys changed: nothing is shared with them until the person says to trust the new ones. */}
+                    <ChangedKeys />
                     <AppFrame>
                       {/* The Desk's own columns. */}
                       <Frame>{children}</Frame>

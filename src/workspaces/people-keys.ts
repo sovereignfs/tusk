@@ -10,6 +10,7 @@ import type { MyKeys, PersonKeys } from '@sovereignfs/sdk/keys';
 import type { AppVault } from '@sovereignfs/sdk/vault';
 import type { Database as AuthDatabase } from '@sovereignfs/auth/database';
 import type { Database } from '../db/client';
+import { authDirectory } from '../auth/directory';
 import { subOfAccount } from '../sovereign/identity';
 import { grantsFor, waitingFor } from './key-records';
 
@@ -122,16 +123,19 @@ export async function theirKeys(
     await subFor(source, authStore, other),
   ];
   if (!mine || !theirs) return NOT_FOUND();
+  // Their name, which the asker already sees beside them in the workspace: what says whose keys changed, if they did (`ChangedKeys.tsx`).
+  const name = (await authDirectory(authStore).profiles([other])).get(other)?.name ?? '';
   if (source.kind === 'vault') {
     const keys = await fromVault(source.vault, source.clientId, theirs);
     if (!keys) return NOT_FOUND();
     const { wrapped: _private, ...publicKeys } = keys;
     const person: PersonKeys = publicKeys;
-    return json({ sub: theirs, keys: person });
+    return json({ sub: theirs, name, keys: person });
   }
   try {
     return json({
       sub: theirs,
+      name,
       keys: await source.sovereign.as({ sub: mine }).keys.person(theirs),
     });
   } catch (error) {

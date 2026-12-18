@@ -21,9 +21,10 @@ import { type KeyScope, type Keyring, latestEpoch, nextEpoch } from '../cipher/k
  * 3. **Who is waiting is handed the key.** For each person who can read a container this person holds the key of and has none, their keys are asked
  *    for, checked (`checkPerson`), and a fresh hand-over key is shared to them with the keyring under it (`key.grant`).
  *
- * Someone who has not opened Tusk yet has no keys at core: they are left waiting, and the next pass tries again. A person whose keys changed is not handed
- * anything, nor anything of theirs opened, until this person says to go on with them (`trustChanged`, not here). Nothing in a pass is ever shown as an
- * error: what fails is tried again at the next.
+ * Someone who has not opened Tusk yet has no keys at core: they are left waiting, and the next pass tries again. **A person whose keys changed** is not
+ * handed anything, nor anything of theirs opened, until this person says to go on with them: the pass says who (`changed`), the page asks
+ * (`ChangedKeys.tsx`), and `trustChanged` remembers the new keys for the next pass. Nothing else in a pass is ever shown: what fails is tried again at
+ * the next.
  */
 export interface HandOnDeps {
   readonly accountId: string;
@@ -45,11 +46,20 @@ export interface HandOnDeps {
   send(op: Record<string, unknown>): Promise<boolean>;
 }
 
+/** Someone whose account's signing key is not the one this browser remembers for them: their keys, to trust if the person says so. */
+export interface ChangedPerson {
+  readonly accountId: string;
+  readonly name: string;
+  readonly keys: PersonKeys;
+}
+
 export interface HandOnResult {
   readonly kept: number;
   readonly handed: number;
   /** New epochs made, for containers whose key was with someone who stopped reading them (slice (d)). */
   readonly rotated: number;
+  /** People this pass handed nothing to, nor took anything from, because their keys changed. */
+  readonly changed: readonly ChangedPerson[];
 }
 
 interface Content {
@@ -64,7 +74,7 @@ interface Content {
   rekey: { scope: KeyScope; scopeId: string; epoch: number; publication?: string }[];
 }
 
-const NOTHING: HandOnResult = { kept: 0, handed: 0, rotated: 0 };
+const NOTHING: HandOnResult = { kept: 0, handed: 0, rotated: 0, changed: [] };
 
 async function read<T>(fetcher: typeof fetch, path: string): Promise<T | undefined> {
   try {
@@ -108,15 +118,19 @@ export async function handOn(deps: HandOnDeps): Promise<HandOnResult> {
   if (!opened.ok) return NOTHING;
   const identity: OpenedIdentity = opened.identity;
 
-  // Each person's keys are asked of core once a pass, and checked once.
+  // Each person's keys are asked of core once a pass, and checked once. One whose keys changed is told of, once.
   const people = new Map<string, Awaited<ReturnType<AppKeys['checkPerson']>> | undefined>();
+  const changed: ChangedPerson[] = [];
   const person = async (accountId: string) => {
     if (!people.has(accountId)) {
-      const found = await read<{ sub: string; keys: PersonKeys }>(
+      const found = await read<{ sub: string; name?: string; keys: PersonKeys }>(
         deps.fetch,
         `/api/keys/people/${encodeURIComponent(accountId)}`,
       );
-      people.set(accountId, found ? await deps.keys.checkPerson(found.keys) : undefined);
+      const checked = found ? await deps.keys.checkPerson(found.keys) : undefined;
+      people.set(accountId, checked);
+      if (found && checked && !checked.ok && checked.reason === 'changed')
+        changed.push({ accountId, name: found.name ?? '', keys: found.keys });
     }
     const checked = people.get(accountId);
     return checked?.ok ? checked.person : undefined;
@@ -182,5 +196,5 @@ export async function handOn(deps: HandOnDeps): Promise<HandOnResult> {
       handOver.fill(0);
     }
   }
-  return { kept, handed, rotated };
+  return { kept, handed, rotated, changed };
 }

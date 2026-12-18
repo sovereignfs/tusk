@@ -1,5 +1,5 @@
 import { type Sovereign, type TokenStore, createSovereign } from '@sovereignfs/sdk';
-import { type MyKeys, appKeys } from '@sovereignfs/sdk/keys';
+import { type AppKeys, type MyKeys, appKeys } from '@sovereignfs/sdk/keys';
 import { localVault } from '@sovereignfs/sdk/local-vault';
 import { type FakeCore, createFakeCore, memorySessionStore } from '@sovereignfs/sdk/testing';
 import { vaultRoute } from '@sovereignfs/sdk/vault';
@@ -186,19 +186,25 @@ const op = (value: Record<string, unknown>) => {
 };
 
 /** A person's open Tusk: the keyrings it holds, and `handOn` over Tusk's own routes and operations, as `ContentKeysProvider` runs it. */
-function page(who: Someone, keysFrom: () => PeopleKeysDeps = deps) {
+function page(
+  who: Someone,
+  keysFrom: () => PeopleKeysDeps = deps,
+  adjust: (keys: AppKeys) => AppKeys = (keys) => keys,
+) {
   const rings = new Map<string, Keyring>();
   const kept = new Map<string, unknown>();
-  const keys = appKeys({
-    core: fake.url,
-    clientId: CLIENT_ID,
-    returnTo: `${t.settings.url}/keys/return`,
-    backend: {
-      get: async (key) => kept.get(key),
-      set: async (key, value) => void kept.set(key, value),
-      delete: async (key) => void kept.delete(key),
-    },
-  });
+  const keys = adjust(
+    appKeys({
+      core: fake.url,
+      clientId: CLIENT_ID,
+      returnTo: `${t.settings.url}/keys/return`,
+      backend: {
+        get: async (key) => kept.get(key),
+        set: async (key, value) => void kept.set(key, value),
+        delete: async (key) => void kept.delete(key),
+      },
+    }),
+  );
   const routes: typeof fetch = async (input) => {
     const path = new URL(String(input), t.settings.url).pathname;
     if (path === '/api/keys/content') return getKeyRecords(who.accountId, database);
@@ -292,9 +298,9 @@ describe(`keys handed on (${leg})`, () => {
     adaPage.hold('workspace', w.id, w.ring);
 
     // Grace has nothing yet, and nothing to give.
-    expect(await gracePage.pass()).toEqual({ kept: 0, handed: 0, rotated: 0 });
+    expect(await gracePage.pass()).toEqual({ kept: 0, handed: 0, rotated: 0, changed: [] });
     // Ada's Tusk hands Grace the key; Linus has not opened Tusk, so core has no keys of his, and he waits.
-    expect(await adaPage.pass()).toEqual({ kept: 0, handed: 1, rotated: 0 });
+    expect(await adaPage.pass()).toEqual({ kept: 0, handed: 1, rotated: 0, changed: [] });
     expect(
       (await waitingFor(database, ada.accountId, Date.now())).map((each) => each.accountId),
     ).toEqual([linus.accountId]);
@@ -308,7 +314,7 @@ describe(`keys handed on (${leg})`, () => {
       );
 
     // Grace's Tusk takes it, as her own record under her own app key, and the grant is used up.
-    expect(await gracePage.pass()).toEqual({ kept: 1, handed: 0, rotated: 0 });
+    expect(await gracePage.pass()).toEqual({ kept: 1, handed: 0, rotated: 0, changed: [] });
     expect(same(gracePage.rings.get(`workspace:${w.id}`), w.ring)).toBe(true);
     expect(await grantsFor(database, grace.accountId)).toEqual([]);
     const records = (await (await getKeyRecords(grace.accountId, database)).json()) as {
@@ -327,11 +333,11 @@ describe(`keys handed on (${leg})`, () => {
     ).toBe(true);
 
     // Nothing more to hand while Linus has not opened Tusk; once he has, either holder's Tusk lets him in.
-    expect(await adaPage.pass()).toEqual({ kept: 0, handed: 0, rotated: 0 });
+    expect(await adaPage.pass()).toEqual({ kept: 0, handed: 0, rotated: 0, changed: [] });
     opensTusk(linus);
-    expect(await gracePage.pass()).toEqual({ kept: 0, handed: 1, rotated: 0 });
-    expect(await adaPage.pass()).toEqual({ kept: 0, handed: 0, rotated: 0 });
-    expect(await linusPage.pass()).toEqual({ kept: 1, handed: 0, rotated: 0 });
+    expect(await gracePage.pass()).toEqual({ kept: 0, handed: 1, rotated: 0, changed: [] });
+    expect(await adaPage.pass()).toEqual({ kept: 0, handed: 0, rotated: 0, changed: [] });
+    expect(await linusPage.pass()).toEqual({ kept: 1, handed: 0, rotated: 0, changed: [] });
     expect(same(linusPage.rings.get(`workspace:${w.id}`), w.ring)).toBe(true);
     expect(await waitingFor(database, ada.accountId, Date.now())).toEqual([]);
   });
@@ -346,7 +352,7 @@ describe(`keys handed on (${leg})`, () => {
     const w = await sealedWorkspace(ada, [grace, linus]);
     const [adaPage, gracePage, linusPage] = [page(ada), page(grace), page(linus)];
     adaPage.hold('workspace', w.id, w.ring);
-    expect(await adaPage.pass()).toEqual({ kept: 0, handed: 2, rotated: 0 });
+    expect(await adaPage.pass()).toEqual({ kept: 0, handed: 2, rotated: 0, changed: [] });
     expect(await gracePage.pass()).toMatchObject({ kept: 1 });
     expect(await linusPage.pass()).toMatchObject({ kept: 1 });
 
@@ -361,12 +367,12 @@ describe(`keys handed on (${leg})`, () => {
         )
       ).status,
     ).toBe('applied');
-    expect(await adaPage.pass()).toEqual({ kept: 0, handed: 1, rotated: 1 });
+    expect(await adaPage.pass()).toEqual({ kept: 0, handed: 1, rotated: 1, changed: [] });
     const next = adaPage.rings.get(`workspace:${w.id}`);
     expect([...(next?.keys() ?? [])]).toEqual([1, 2]);
-    expect(await gracePage.pass()).toEqual({ kept: 1, handed: 0, rotated: 0 });
+    expect(await gracePage.pass()).toEqual({ kept: 1, handed: 0, rotated: 0, changed: [] });
     expect(same(gracePage.rings.get(`workspace:${w.id}`), next as Keyring)).toBe(true);
-    expect(await linusPage.pass()).toEqual({ kept: 0, handed: 0, rotated: 0 });
+    expect(await linusPage.pass()).toEqual({ kept: 0, handed: 0, rotated: 0, changed: [] });
     const linusRecords = (await (await getKeyRecords(linus.accountId, database)).json()) as {
       records: { scopeId: string }[];
     };
@@ -379,7 +385,7 @@ describe(`keys handed on (${leg})`, () => {
       ),
     ).toEqual([]);
     // Nothing more to do for anyone.
-    expect(await adaPage.pass()).toEqual({ kept: 0, handed: 0, rotated: 0 });
+    expect(await adaPage.pass()).toEqual({ kept: 0, handed: 0, rotated: 0, changed: [] });
   });
 
   it('works the same standalone, with people’s keys from Tusk’s own vault and no core, and nobody sends a link', async () => {
@@ -401,10 +407,40 @@ describe(`keys handed on (${leg})`, () => {
       'sub',
     ]);
     expect((await (await myKeys(grace.accountId, alone())).json()).keys.wrapped).toBeDefined();
-    expect(await adaPage.pass()).toEqual({ kept: 0, handed: 1, rotated: 0 });
-    expect(await gracePage.pass()).toEqual({ kept: 1, handed: 0, rotated: 0 });
+    expect(await adaPage.pass()).toEqual({ kept: 0, handed: 1, rotated: 0, changed: [] });
+    expect(await gracePage.pass()).toEqual({ kept: 1, handed: 0, rotated: 0, changed: [] });
     expect(same(gracePage.rings.get(`workspace:${w.id}`), w.ring)).toBe(true);
     expect(await waitingFor(database, ada.accountId, Date.now())).toEqual([]);
+  });
+
+  it('hands nothing to someone whose keys changed, says who, and hands on once the person trusts the new keys', async () => {
+    const [ada, grace] = [await someone('ada'), await someone('grace')];
+    opensTusk(ada);
+    opensTusk(grace);
+    const w = await sealedWorkspace(ada, [grace]);
+    // Ada's browser saw other keys for Grace before (sdk §9.4): what the SDK answers then. Detecting it is the SDK's, tested there.
+    let trusted = false;
+    const adaPage = page(ada, deps, (keys) => ({
+      ...keys,
+      checkPerson: async (person) =>
+        person.sub === grace.accountId && !trusted
+          ? { ok: false, reason: 'changed' }
+          : keys.checkPerson(person),
+    }));
+    adaPage.hold('workspace', w.id, w.ring);
+
+    const first = await adaPage.pass();
+    expect(first).toMatchObject({ handed: 0, kept: 0, rotated: 0 });
+    expect(first.changed.map(({ accountId, name }) => ({ accountId, name }))).toEqual([
+      { accountId: grace.accountId, name: 'grace' },
+    ]);
+    // Nothing waits for Grace from Ada: she is still waiting for the key.
+    expect(await grantsFor(database, grace.accountId)).toEqual([]);
+
+    // Ada trusts the new keys, as the notice asks (`ChangedKeys.tsx` calls the SDK's `trustChanged` with them), and the next pass hands the key on.
+    expect(first.changed[0]?.keys.sub).toBe(grace.accountId);
+    trusted = true;
+    expect(await adaPage.pass()).toEqual({ kept: 0, handed: 1, rotated: 0, changed: [] });
   });
 
   it('gives nobody’s keys to someone they are not handing a key to or being handed one by, and none where no core is set', async () => {

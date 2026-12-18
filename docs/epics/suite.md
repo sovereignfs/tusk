@@ -185,7 +185,9 @@ will carry the same way (part 3). People's keys come from core through two route
 Calling core as the person needs their refresh token: **Tusk now keeps it**, sealed under `TUSK_ENCRYPTION_KEY` in the auth store (`sv_tokens`, the
 `sdkTokenStore` Shopper has), deleted with the account, and suite mode refuses to start without the key. Sign-in asks for `keys` (which core gives an app
 with a key return address, so the manifest does not declare it) and `offline_access`. Someone who has not opened Tusk has no keys at core and waits; a
-person whose keys changed is neither handed anything nor opened from until trust in the change is asked of the person, which is not built. Tested with real
+person whose keys changed is neither handed anything nor opened from until the person trusts the change: since 2026-12-18 the pass says who
+(`changed`, with their name, which `/api/keys/people/<accountId>` now gives), `ChangedKeys.tsx` asks above the page (Trust the new keys, or Not now
+until the next load), and the SDK's `trustChanged` remembers them for the next pass. Tested with real
 keys: each person's made as Tusk's vault makes them (the same signed identity core keeps), served by the SDK's fake core, with `handOn` over Tusk's own
 routes and operations. **A fix to part 1:** the key operations took only a UUID as an account id, and better-auth's ids are not UUIDs; they take one as the
 other operations do.
@@ -383,8 +385,8 @@ content in this release.
   - **A stolen session reads its own wrapped keys from the vault**, and can guess the password against them away from the server: the SDK's vault, as
     in Shopper and core. The session cookie's protections are what hold it.
   - **Standalone trusts Tusk's server for people's public keys** (amendment 2). The SDK keeps the first key it sees for a person and refuses a later
-    change, so a swap is caught once someone has been seen; a person's keys changing (a new account key at core) is not yet acted on, and nobody is
-    asked whether to trust it.
+    change, so a swap is caught once someone has been seen; when a person's keys change (a new account key at core), nothing is shared with them until
+    the person is asked and trusts the new keys (since 2026-12-18).
   - **An editor sealing a carried card anew could put other text in it** (20.4): the server cannot compare what it cannot read.
   - **Someone removed keeps what they already read**, and until a reader still on the board has Tusk open, writes go under the old key (20.4 slice (d));
     the removal dialog says the first (since 2026-12-18).

@@ -20,7 +20,7 @@ import {
   wrapKeyring,
 } from '../cipher/keyring';
 import { type RingOf, hasSealed, maskTree, openTree } from '../cipher/open-tree';
-import { handOn } from './hand-on';
+import { type ChangedPerson, handOn } from './hand-on';
 import type { NewKey } from '../workspaces/keys';
 
 /**
@@ -51,6 +51,12 @@ interface ContentKeys {
    * theirs, or their key is not open here. It is not held: a file's container may be gone, or be someone else's now.
    */
   fromRecord(scope: KeyScope, scopeId: string, record: string): Promise<Keyring | undefined>;
+  /** People whose keys changed, whom nothing is handed to until this person trusts their new keys (`ChangedKeys.tsx`). */
+  changed: readonly ChangedPerson[];
+  /** Remembers a person's new keys, as this person said to, and hands on again at once. */
+  trust(accountId: string): Promise<void>;
+  /** Not now: asked again on the next load of a page, not before. */
+  dismiss(accountId: string): void;
 }
 
 /** How often a page hands keys on, and takes what was handed to it, while it is open (both modes; task 20.4 slice (c)). */
@@ -84,6 +90,10 @@ export function ContentKeysProvider({
   const rings = useRef(new Map<string, Keyring>());
   const [version, setVersion] = useState(0);
   const [ready, setReady] = useState(false);
+  const [changed, setChanged] = useState<readonly ChangedPerson[]>([]);
+  const dismissed = useRef(new Set<string>());
+  // The pass, for a trust to run again at once.
+  const passNow = useRef<() => void>(() => undefined);
 
   useEffect(() => {
     if (!appKey) {
@@ -201,11 +211,15 @@ export function ContentKeysProvider({
         rotate,
         send: sendOp,
       })
+        .then((result) =>
+          setChanged(result.changed.filter((each) => !dismissed.current.has(each.accountId))),
+        )
         .catch(() => undefined)
         .finally(() => {
           running = false;
         });
     };
+    passNow.current = pass;
     pass();
     const timer = window.setInterval(pass, HAND_ON_MS);
     document.addEventListener('visibilitychange', pass);
@@ -214,6 +228,21 @@ export function ContentKeysProvider({
       document.removeEventListener('visibilitychange', pass);
     };
   }, [accountId, appKey, keep, ready, rotate, sharing]);
+
+  const trust = useCallback(
+    async (accountId: string) => {
+      const person = changed.find((each) => each.accountId === accountId);
+      if (!person || !sharing) return;
+      await sharing.trustChanged(person.keys);
+      setChanged((before) => before.filter((each) => each.accountId !== accountId));
+      passNow.current();
+    },
+    [changed, sharing],
+  );
+  const dismiss = useCallback((accountId: string) => {
+    dismissed.current.add(accountId);
+    setChanged((before) => before.filter((each) => each.accountId !== accountId));
+  }, []);
 
   const value = useMemo(
     () => ({
@@ -224,8 +253,11 @@ export function ContentKeysProvider({
       newKey,
       keep,
       fromRecord,
+      changed,
+      trust,
+      dismiss,
     }),
-    [appKey, fromRecord, keep, newKey, ready, ringOf, version],
+    [appKey, changed, dismiss, fromRecord, keep, newKey, ready, ringOf, trust, version],
   );
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
