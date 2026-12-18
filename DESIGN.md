@@ -782,12 +782,15 @@ A board's owners publish it from the Share dialog: it gets an address, `/p/<toke
 - **Read-only, and only the work:** its name and colour, its lists, and its cards with their titles, descriptions, labels, due dates and checklists.
   **No people:** no members, assignees, emails, comments or activity. A card opens to a read-only detail.
 - **The token is 32 random bytes,** in base64url. Unpublishing deletes it, and that address is gone for good; publishing again makes a new one.
-- **The page is rendered on the server,** with no script beyond the shell's, a strict policy, `noindex` by default, and a rate per address. It is always
-  the board as it is now, archived or not; a deleted board's address answers 404.
+- **The page is drawn on the server** as far as the server can read it, and **a sealed board is opened in the visitor's browser** with the secret after
+  `#` in the address (`/p/<token>#<secret>`), which no browser sends to a server (RFC 0001 §5). It has the app's policy, a script by nonce and nothing
+  else, `noindex`, and a rate per address. It is always the board as it is now, archived or not; a deleted board's address is not found.
 - **Published boards are listed** in the board's Share dialog and in Settings > Data, so a person can see what of theirs is public.
 
-**As built (task 17.5):** the page is a route handler making a whole HTML document (`app/p/[token]/route.ts`, `src/published/render.ts`), with a policy that allows no script and a real 404 for an address that is
-nothing. `readPublished` selects no person.
+**As built (task 17.5, then 20.5):** the page is `app/p/[token]/page.tsx` with `src/published/PublishedPage.tsx`, which opens a sealed board with
+`open.ts`; the publication keeps the board's keyring wrapped under the link's secret, and the secret sealed under the board's key
+(`src/cipher/publication.ts`). `readPublished` selects no person. An address that is nothing is the not-found page, answered with `noindex` and a 200,
+since the page streams behind the root loading state (task 17.5 had a real 404 from a route handler with no script).
 
 ### 14.7 Online, and still at once
 
@@ -1397,7 +1400,7 @@ encrypted, and what the app remembers on this device. It holds nothing of a work
 ### Security
 
 Beyond §7: a strict Content-Security-Policy with a per-request nonce and the usual hardening headers from `proxy.ts`, with `worker-src 'self'` and
-`connect-src 'self'`; no `'unsafe-inline'` in `script-src`. A published board's page has the same policy and no script of its own. Nothing third-party
+`connect-src 'self'`; no `'unsafe-inline'` in `script-src`. A published board's page has the same policy, and its one script opens a sealed board with the key in the address (§14.6). Nothing third-party
 loads, and fonts are self-hosted at build. **Text people write is rendered as text, never as HTML,** everywhere, which matters more with keys in the
 page and other people's words on a board. Logs hold no titles, descriptions, comments, tokens or file contents: an id and a kind of failure. A security
 review of phase 1 is written up before its release, as Fjord's are, with the workspace roles of §7.2 as its centre.

@@ -1195,9 +1195,9 @@ async function run(
         now,
         request.op === 'board.publish',
       );
-      const existing = await dbGet<{ token: string }>(
+      const existing = await dbGet<{ token: string; secret: string | null }>(
         tx,
-        sql`SELECT token FROM ${t.publication} WHERE board_id = ${request.id}`,
+        sql`SELECT token, secret FROM ${t.publication} WHERE board_id = ${request.id}`,
       );
       if (request.op === 'board.unpublish') {
         if (!existing) throw new Refused('stale');
@@ -1207,14 +1207,45 @@ async function run(
         );
         return { unpublished: request.id, version };
       }
-      if (existing) return { publication: { boardId: request.id, token: existing.token }, version };
+      if (existing)
+        return {
+          publication: { boardId: request.id, token: existing.token, secret: existing.secret },
+          version,
+        };
+      // A sealed board is published with its keyring wrapped under the link's secret, and the secret sealed under its key for the epoch it is at (RFC 0001
+      // §5, task 20.5); one that is not sealed with neither. The server checks the forms and opens nothing.
+      const sealedAt = await dbGet<{ epoch: number | string | null }>(
+        tx,
+        sql`SELECT key_epoch AS epoch FROM ${t.board} WHERE id = ${request.id}`,
+      );
+      const epoch =
+        sealedAt?.epoch === null || sealedAt?.epoch === undefined ? null : Number(sealedAt.epoch);
+      if ((epoch === null) !== (request.secret === undefined)) throw new Refused('invalid');
+      if (request.secret !== undefined) {
+        const read = readSealed(request.secret);
+        const target = read?.target;
+        if (
+          !target ||
+          target.scope !== 'board' ||
+          target.scopeId !== request.id ||
+          target.table !== 'publication' ||
+          target.row !== request.id ||
+          target.column !== 'secret'
+        )
+          throw new Refused('invalid');
+        if (read.epoch !== epoch) throw new Refused('stale');
+      }
       // 32 random bytes, base64url: an address that cannot be guessed (DESIGN.md §14.6).
       const token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
       await dbAll(
         tx,
-        sql`INSERT INTO ${t.publication} (board_id, token, created_by, created_at) VALUES (${request.id}, ${token}, ${accountId}, ${now}) RETURNING board_id`,
+        sql`INSERT INTO ${t.publication} (board_id, token, created_by, created_at, keyring, secret)
+            VALUES (${request.id}, ${token}, ${accountId}, ${now}, ${request.keyring ?? null}, ${request.secret ?? null}) RETURNING board_id`,
       );
-      return { publication: { boardId: request.id, token }, version };
+      return {
+        publication: { boardId: request.id, token, secret: request.secret ?? null },
+        version,
+      };
     }
     case 'key.keep':
     case 'key.grant':

@@ -1,3 +1,4 @@
+import { openSecret, wrapForPublication } from '../cipher/publication';
 import type { AppKeys, MyKeys, OpenedIdentity, PersonKeys } from '@sovereignfs/sdk/keys';
 import {
   handOnDocument,
@@ -35,8 +36,11 @@ export interface HandOnDeps {
   ringOf(scope: KeyScope, scopeId: string): Keyring | undefined;
   /** Keeps a keyring as this person's own record, and holds it from now on. Says whether the server took it. */
   keep(scope: KeyScope, scopeId: string, ring: Keyring): Promise<boolean>;
-  /** Moves a container on to the keyring's new epoch, keeping it as this person's record (`key.rotate`), and holds it. Says whether it was applied. */
-  rotate(scope: KeyScope, scopeId: string, ring: Keyring): Promise<boolean>;
+  /**
+   * Moves a container on to the keyring's new epoch, keeping it as this person's record (`key.rotate`), and holds it. Says whether it was applied. A
+   * published board's carries its new keyring wrapped under the link's secret (`publication`, task 20.5).
+   */
+  rotate(scope: KeyScope, scopeId: string, ring: Keyring, publication?: string): Promise<boolean>;
   /** Sends one operation through `POST /api/ops`. Says whether it was applied. */
   send(op: Record<string, unknown>): Promise<boolean>;
 }
@@ -57,7 +61,7 @@ interface Content {
     record: string;
   }[];
   waiting: { scope: KeyScope; scopeId: string; accountId: string }[];
-  rekey: { scope: KeyScope; scopeId: string; epoch: number }[];
+  rekey: { scope: KeyScope; scopeId: string; epoch: number; publication?: string }[];
 }
 
 const NOTHING: HandOnResult = { kept: 0, handed: 0, rotated: 0 };
@@ -82,7 +86,18 @@ export async function handOn(deps: HandOnDeps): Promise<HandOnResult> {
   for (const each of content.rekey) {
     const ring = deps.ringOf(each.scope, each.scopeId);
     if (!ring || latestEpoch(ring) !== each.epoch) continue;
-    if (await deps.rotate(each.scope, each.scopeId, nextEpoch(ring))) rotated += 1;
+    const next = nextEpoch(ring);
+    // A published board's address goes on reading it: the new keyring is wrapped under the same secret, opened from the publication with this one.
+    let publication: string | undefined;
+    if (each.publication !== undefined) {
+      try {
+        const secret = await openSecret(ring, each.publication, each.scopeId);
+        publication = await wrapForPublication(next, secret, each.scopeId);
+      } catch {
+        continue;
+      }
+    }
+    if (await deps.rotate(each.scope, each.scopeId, next, publication)) rotated += 1;
   }
   if (rotated > 0) content = (await read<Content>(deps.fetch, '/api/keys/content')) ?? content;
   if (content.grants.length === 0 && content.waiting.length === 0) return { ...NOTHING, rotated };

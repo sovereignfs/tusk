@@ -151,11 +151,17 @@ export function ContentKeysProvider({
   );
 
   const rotate = useCallback(
-    async (scope: KeyScope, scopeId: string, ring: Keyring): Promise<boolean> => {
+    async (
+      scope: KeyScope,
+      scopeId: string,
+      ring: Keyring,
+      publication?: string,
+    ): Promise<boolean> => {
       if (!appKey) return false;
       const epoch = latestEpoch(ring);
       const record = await wrapKeyring(ring, appKey, { accountId, scope, scopeId });
-      if (!(await sendOp({ op: 'key.rotate', scope, scopeId, epoch, record }))) return false;
+      const op = { op: 'key.rotate', scope, scopeId, epoch, record };
+      if (!(await sendOp(publication === undefined ? op : { ...op, publication }))) return false;
       rings.current.set(at(scope, scopeId), ring);
       setVersion((n) => n + 1);
       return true;

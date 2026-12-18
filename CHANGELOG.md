@@ -31,6 +31,8 @@ release after this one no longer reads that key, so open every such Desk once be
   interrupted, by the next editor who opens the board. A move to or from an encrypted board keeps the card's labels by name and colour, as before.
 - **A new key when someone stops reading** a sealed workspace or board (removed, left, a board made private): the next time anyone who still reads it
   has Tusk open, it makes a new key and hands it only to those who still read. What they read before stays theirs.
+- **A sealed board can be published**: its address ends with its key after `#`, which your browser never sends to the server, and the page opens the
+  board in the visitor's browser. When the board's key moves on, its address goes on working.
 - A browser where your key is not open yet (signed in with a passkey, say) asks for your password to unlock it. Changing your password keeps it; after
   a reset, the recovery kit unlocks it once.
 
@@ -44,6 +46,8 @@ release after this one no longer reads that key, so open every such Desk once be
   through it; without one, it has its own accounts. Signing in or signing up on an instance with a core goes straight to Sovereign, and making an
   account there is Sovereign's sign-up. An instance set up with both says once at start-up which settings it ignores.
 - `TUSK_AUTH_LOCAL` is on by default when there is no core. An instance with no way to sign in stops at start, saying so.
+- A published board's page has a script, allowed by the page's nonce and nothing else. An address that leads nowhere is the not-found page, with
+  `noindex`, answered with a 200 rather than a 404.
 - On `@sovereignfs/auth` 0.7.0, `@sovereignfs/sdk` 2.12.1 and `@sovereignfs/ui` 0.111.1.
 
 ### Removed

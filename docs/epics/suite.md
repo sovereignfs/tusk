@@ -227,7 +227,7 @@ there.
 **Done as a whole; `SEAL_NEW` stays off until 20.5:** nothing in 20.4 keeps a new workspace or board from being sealed now, but a published board, an
 export and a backup are still made on the server, which cannot read a sealed one. 20.5 moves them to the browser and turns sealing on.
 
-#### 📋 20.5 — Publishing, export, import and backup
+#### ⏳ 20.5 — Publishing, export, import and backup
 
 **Goal:** the features that read content on the server do it in the browser.
 
@@ -236,6 +236,32 @@ export and a backup are still made on the server, which cannot read a sealed one
 **Technical:** `/p/<token>#<key>` drawn in the browser under a nonce; export and import in the browser; backups of ciphertext, restored in the browser.
 
 **Accepts when:** a published board shows to a visitor and its key never reaches the server; a backup restores with the key and not without it.
+
+**In three parts:** publishing; export, import and backup; then sealing new workspaces and boards (`SEAL_NEW`), with a browser test on a sealed board.
+
+**Part 1, publishing, done as:** a sealed board is published with **its keyring wrapped under a fresh 32-byte secret** and **the secret sealed under
+the board's key**, both made in the Share dialog (`src/cipher/publication.ts`: `publishSealed`, `openSecret`, `wrapForPublication`,
+`openPublication`; the keyring is wrapped as a hand-over is, bound to the board and to `@publication`, which no account can be). `board.publish` takes
+`secret` and `keyring` together or not at all: a sealed board needs both, the secret sealed for `publication.secret` of that very board at its current
+epoch (`invalid`, `stale`), and a board that is not sealed takes neither; they are kept in two new columns of `publication` (migration `0023`), and
+asked again it answers with the secret it has. The address is `/p/<token>#<secret>`; the secret is after `#`, so no browser sends it to the server.
+Whoever administers the board makes the address again from what the server keeps (`GET /api/boards/<id>/publication` and `/api/publications` give
+the sealed secret, opened with the board's key, in the Share dialog and Settings > Data; "Waiting for its key" where it is not held). **When the
+board's key moves on** (slice (d)), the rotate carries the new keyring wrapped under the same secret (`key.rotate`'s `publication`, opened from the
+`rekey` entry's sealed secret by the background pass), or it is refused and nothing moves, so the address goes on opening what is written after.
+**The page** is `app/p/[token]/page.tsx`: it reads the board as stored (sealed for a sealed board, with its wrapped keyring) and draws it with
+`PublishedPage`, which opens it in the browser (`src/published/open.ts`, `openTree` with this board's keyring alone); before that, and for an
+address with no secret or the wrong one, its text is "Waiting for its key" and never ciphertext, and it says the address lacks its key. A board that
+is not sealed is drawn on the server as before. Tests: the server's checks of `board.publish` and of a published board's rotate, each case seen to
+fail with its check removed (row, table, column, epoch, the publication on rotate); with real keys, a sealed board published, read as anyone reads it
+(no name, title or secret in it), drawn as "Waiting for its key", opened with the secret and not with none or another, the address made again from
+the sealed secret, and still opened after its key moved on, with a card written under the new epoch; the earlier tests of what a published board
+shows (no person, markup as text, a colour that is not `#rrggbb` drawn as none) on the new page; in Chromium and WebKit the publishing test, and the
+accessibility tests (which include the published page). **Not as task 17.5 had it:** the page is a Next page with a script, by nonce under the app's
+policy, where 17.5 had a route handler with no script and a policy of its own, so **an address that is nothing is the not-found page with `noindex`
+and a 200**, not a 404: the page streams behind the root loading state (Next's own note on `notFound`), and the proxy, which could answer a 404,
+cannot read the database. The answer is the same for every address that is nothing. A rate over the limit is a page saying so, not a 429. **Not
+seen yet:** a sealed board published in a browser, which needs `SEAL_NEW` (part 3).
 
 #### 📋 20.6 — Moving workspaces, and removing the operator key
 

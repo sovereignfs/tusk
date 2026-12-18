@@ -222,6 +222,13 @@ export const publication = app.table(
     token: text('token').notNull(),
     createdBy: ref('created_by').notNull(),
     createdAt: epochMs('created_at').notNull(),
+    /**
+     * A sealed board's keyring, wrapped under the link's secret, which is after `#` in the address and never reaches the server (RFC 0001 §5, task 20.5);
+     * `null` for a board that is not sealed.
+     */
+    keyring: text('keyring'),
+    /** The link's secret, sealed under the board's key, so that whoever reads the board can make the address again and give a new epoch to the keyring. */
+    secret: text('secret'),
   },
   (table) => [uniqueIndex('publication_token_idx').on(table.token)],
 );

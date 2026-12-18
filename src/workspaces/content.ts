@@ -55,7 +55,8 @@ export const STRUCTURAL_TEXT_COLUMNS: Readonly<Record<string, readonly string[]>
   checklist_item: ['id', 'card_id', 'board_id', 'position'],
   comment: ['id', 'card_id', 'board_id', 'author_id'],
   activity: ['id', 'board_id', 'card_id', 'actor_id', 'kind'],
-  publication: ['board_id', 'token', 'created_by'],
+  // The keyring is wrapped under the link's secret and the secret sealed under the board's key, both in the browser (RFC 0001 §5).
+  publication: ['board_id', 'token', 'created_by', 'keyring', 'secret'],
   // A holder's keyring, wrapped in their browser under their app key: sealed already, and nothing the server can open (RFC 0001 §3.3).
   content_key: ['scope', 'scope_id', 'account_id', 'record'],
   content_grant: ['scope', 'scope_id', 'account_id', 'from_account_id', 'record'],

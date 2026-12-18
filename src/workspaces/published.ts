@@ -10,8 +10,14 @@ import { tablesOf } from './tables';
  * A published board (DESIGN.md §14.6): what anyone with the address can read, and how its owners find the address. **The public read has no account in
  * it and carries no person**: no member, assignee, address, comment or activity is selected anywhere in it, so none can be in what it returns. It is the
  * board as it is now, archived or not, and an unknown token, a token that has been taken away, and a board that was deleted are one answer: nothing.
+ *
+ * **A sealed board's text is read as it is stored** (RFC 0001 §5, task 20.5): sealed, with its keyring wrapped under the link's secret beside it, and the
+ * visitor's browser opens it with the secret after `#` in the address (`src/published/open.ts`). The server opens nothing of it.
  */
 export interface PublishedBoard {
+  readonly id: string;
+  /** A sealed board's keyring, wrapped under the link's secret; `null` for a board that is not sealed. */
+  readonly keyring: string | null;
   readonly name: string;
   readonly color: string;
   readonly description: string | null;
@@ -35,7 +41,11 @@ export interface PublishedCard {
   readonly dueDate: string | null;
   readonly dueTime: string | null;
   readonly labels: readonly string[];
-  readonly checklist: readonly { readonly title: string; readonly done: boolean }[];
+  readonly checklist: readonly {
+    readonly id: string;
+    readonly title: string;
+    readonly done: boolean;
+  }[];
 }
 
 export async function readPublished(
@@ -50,9 +60,10 @@ export async function readPublished(
     color: string;
     description: string | null;
     archivedAt: number | string | null;
+    keyring: string | null;
   }>(
     database,
-    sql`SELECT b.id AS id, b.name AS name, b.color AS color, b.description AS description, b.archived_at AS "archivedAt"
+    sql`SELECT b.id AS id, b.name AS name, b.color AS color, b.description AS description, b.archived_at AS "archivedAt", p.keyring AS keyring
         FROM ${t.publication} p JOIN ${t.board} b ON b.id = p.board_id WHERE p.token = ${token}`,
   );
   if (!board) return undefined;
@@ -91,16 +102,19 @@ export async function readPublished(
   const labelsOf = new Map<string, string[]>();
   for (const row of carried)
     labelsOf.set(row.cardId, [...(labelsOf.get(row.cardId) ?? []), row.labelId]);
-  const itemsOf = new Map<string, { title: string; done: boolean }[]>();
+  const itemsOf = new Map<string, { id: string; title: string; done: boolean }[]>();
   for (const row of items)
     itemsOf.set(row.cardId, [
       ...(itemsOf.get(row.cardId) ?? []),
       {
+        id: row.id,
         title: openText('checklist_item', row.id, 'title', row.title),
         done: row.done === true || Number(row.done) === 1,
       },
     ]);
   return {
+    id: board.id,
+    keyring: board.keyring,
     name: openText('board', board.id, 'name', board.name),
     color: board.color,
     description: open('board', board.id, 'description', board.description),
@@ -132,18 +146,18 @@ export async function publicationOf(
   database: Database,
   accountId: string,
   boardId: string,
-): Promise<{ token: string | null } | undefined> {
+): Promise<{ token: string | null; secret: string | null } | undefined> {
   const t = tablesOf(database);
   const allowed = await dbGet<{ one: number }>(
     database,
     sql`SELECT 1 AS one FROM ${t.board} WHERE id = ${boardId} AND id IN ${boardsAdministeredBy(database, accountId)}`,
   );
   if (!allowed) return undefined;
-  const row = await dbGet<{ token: string }>(
+  const row = await dbGet<{ token: string; secret: string | null }>(
     database,
-    sql`SELECT token FROM ${t.publication} WHERE board_id = ${boardId}`,
+    sql`SELECT token, secret FROM ${t.publication} WHERE board_id = ${boardId}`,
   );
-  return { token: row?.token ?? null };
+  return { token: row?.token ?? null, secret: row?.secret ?? null };
 }
 
 /** Every published board that the person administers, by name: what Settings > Data lists, so that a person can see what of theirs is public. */
@@ -154,7 +168,7 @@ export async function publicationsOf(
   const t = tablesOf(database);
   const rows = await dbAll<Publication>(
     database,
-    sql`SELECT p.board_id AS "boardId", b.name AS "boardName", p.token AS token FROM ${t.publication} p JOIN ${t.board} b ON b.id = p.board_id
+    sql`SELECT p.board_id AS "boardId", b.name AS "boardName", p.token AS token, p.secret AS secret FROM ${t.publication} p JOIN ${t.board} b ON b.id = p.board_id
         WHERE p.board_id IN ${boardsAdministeredBy(database, accountId)} ${sql.raw(nameOrderSql('b.name', 'b.id'))} ${operatorRing() ? sql`` : sql`LIMIT ${WORKSPACE_LIMITS.boardsPerWorkspace}`}`,
   );
   return inNameOrder(

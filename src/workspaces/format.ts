@@ -244,8 +244,17 @@ export type Op =
     }
   /** A copy below it in its list, as a card of its own under `newId`: title, description, due date, checklist unticked, labels and assignees; not comments. */
   | { readonly op: 'card.clone'; readonly id: string; readonly newId: string }
-  /** Gives the board an address anyone can open, read-only (DESIGN.md §14.6). Already published: the address it has. */
-  | { readonly op: 'board.publish'; readonly id: string }
+  /**
+   * Gives the board an address anyone can open, read-only (DESIGN.md §14.6). Already published: the address it has. **A sealed board's** carries its keyring
+   * wrapped under the link's secret (`keyring`) and the secret sealed under the board's key (`secret`), both made in the browser (RFC 0001 §5, task 20.5):
+   * the secret goes after `#` in the address, which no browser sends to a server. A board that is not sealed carries neither.
+   */
+  | {
+      readonly op: 'board.publish';
+      readonly id: string;
+      readonly secret?: string;
+      readonly keyring?: string;
+    }
   /** Takes the address away for good: publishing again makes a different one. */
   | { readonly op: 'board.unpublish'; readonly id: string }
   /**
@@ -292,6 +301,8 @@ export type Op =
       readonly scopeId: string;
       readonly epoch: number;
       readonly record: string;
+      /** A published board's keyring with the new epoch, wrapped under the link's secret (task 20.5): required for a board that is published. */
+      readonly publication?: string;
     }
   | {
       /**
@@ -543,7 +554,11 @@ export interface OpRows {
   readonly list?: ListRow;
   readonly card?: CardTile;
   /** The board's address, as it now is. */
-  readonly publication?: { readonly boardId: string; readonly token: string };
+  readonly publication?: {
+    readonly boardId: string;
+    readonly token: string;
+    readonly secret: string | null;
+  };
   /** The board that is no longer published. */
   readonly unpublished?: string;
   /** A comment that is gone. */
@@ -765,6 +780,8 @@ export interface Publication {
   readonly boardId: string;
   readonly boardName: string;
   readonly token: string;
+  /** A sealed board's link secret, sealed under its key: the address is `/p/<token>#<secret opened>`. `null` for a board that is not sealed. */
+  readonly secret: string | null;
 }
 
 /** The token of a published board: 32 random bytes in base64url is 43 characters. */

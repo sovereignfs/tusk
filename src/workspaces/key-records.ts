@@ -128,6 +128,8 @@ export interface Rekey {
   readonly scopeId: string;
   /** Its current epoch: the new one is the next. */
   readonly epoch: number;
+  /** A published board's link secret, sealed under its key (task 20.5): the new keyring is wrapped under it too, in the same `key.rotate`. */
+  readonly publication?: string;
 }
 
 /**
@@ -137,14 +139,19 @@ export interface Rekey {
  */
 export async function needingNewEpoch(database: Database, accountId: string): Promise<Rekey[]> {
   const t = tablesOf(database);
-  const rows = await dbAll<{ scope: string; scope_id: string; epoch: number | string }>(
+  const rows = await dbAll<{
+    scope: string;
+    scope_id: string;
+    epoch: number | string;
+    publication: string | null;
+  }>(
     database,
-    sql`SELECT 'workspace' AS scope, w.id AS scope_id, w.key_epoch AS epoch FROM ${t.workspace} w
+    sql`SELECT 'workspace' AS scope, w.id AS scope_id, w.key_epoch AS epoch, NULL AS publication FROM ${t.workspace} w
           JOIN ${t.contentKey} mine ON mine.scope = 'workspace' AND mine.scope_id = w.id AND mine.account_id = ${accountId}
             AND mine.epoch = w.key_epoch
           WHERE w.id IN ${workspacesOf(database, accountId)} AND ${heldByFormer(database, 'workspace', sql`w.id`)}
         UNION ALL
-        SELECT 'board', b.id, b.key_epoch FROM ${t.board} b
+        SELECT 'board', b.id, b.key_epoch, (SELECT p.secret FROM ${t.publication} p WHERE p.board_id = b.id) FROM ${t.board} b
           JOIN ${t.contentKey} mine ON mine.scope = 'board' AND mine.scope_id = b.id AND mine.account_id = ${accountId}
             AND mine.epoch = b.key_epoch
           WHERE b.id IN ${boardsVisibleTo(database, accountId)} AND ${heldByFormer(database, 'board', sql`b.id`)}
@@ -154,6 +161,7 @@ export async function needingNewEpoch(database: Database, accountId: string): Pr
     scope: row.scope as KeyScope,
     scopeId: row.scope_id,
     epoch: Number(row.epoch),
+    ...(row.publication ? { publication: row.publication } : {}),
   }));
 }
 

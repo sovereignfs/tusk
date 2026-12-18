@@ -609,3 +609,97 @@ describe('the form of sealed content in an operation', () => {
     });
   });
 });
+
+describe(`a sealed board, published (${leg})`, () => {
+  const keyring = `ring_${'K'.repeat(40)}`;
+  const publish = (b: string, extra: Record<string, unknown> = {}) =>
+    run({ op: 'board.publish', id: b, ...extra });
+  const publication = async (b: string) =>
+    dbGet<{ keyring: string | null; secret: string | null }>(
+      database,
+      sql`SELECT keyring, secret FROM ${tablesOf(database).publication} WHERE board_id = ${b}`,
+    );
+
+  it('takes its keyring and its secret sealed for the publication at the board’s epoch, and nothing less', async () => {
+    const { b, card } = await sealedBoard();
+    const secret = sealedFor('board', b, 'publication', b, 'secret');
+    // Without them, with one of them, a secret sealed for something else, or for another epoch: not published.
+    expect(refusal(await publish(b))).toBe('invalid');
+    // One without the other is not an operation at all.
+    for (const half of [{ keyring }, { secret }])
+      expect(parseOp({ opId: id(), op: 'board.publish', id: b, ...half }).ok).toBe(false);
+    // Sealed for another row, the board's own name, or another column of the publication: not its secret.
+    for (const other of [
+      sealedFor('board', b, 'card', card, 'title'),
+      sealedFor('board', b, 'board', b, 'name'),
+      sealedFor('board', b, 'publication', b, 'keyring'),
+      sealedFor('board', b, 'board', b, 'secret'),
+    ])
+      expect(refusal(await publish(b, { secret: other, keyring })), other).toBe('invalid');
+    expect(
+      refusal(
+        await publish(b, { secret: sealedFor('board', id(), 'publication', b, 'secret'), keyring }),
+      ),
+    ).toBe('invalid');
+    expect(
+      refusal(
+        await publish(b, { secret: sealedFor('board', b, 'publication', b, 'secret', 2), keyring }),
+      ),
+    ).toBe('stale');
+    expect(await publication(b)).toBeUndefined();
+    // As the browser makes them: kept as they came, and asked again, the same.
+    const made = await publish(b, { secret, keyring });
+    expect(refusal(made)).toBe('applied');
+    expect(made.status === 'applied' ? made.rows.publication?.secret : undefined).toBe(secret);
+    expect(await publication(b)).toEqual({ keyring, secret });
+    const again = await publish(b, {
+      secret: sealedFor('board', b, 'publication', b, 'secret'),
+      keyring,
+    });
+    expect(again.status === 'applied' ? again.rows.publication?.secret : undefined).toBe(secret);
+  });
+
+  it('is published with neither when it is not sealed', async () => {
+    const w = id();
+    const b = id();
+    expect(refusal(await run({ op: 'workspace.create', id: w, name: 'Plain' }))).toBe('applied');
+    expect(
+      refusal(
+        await run({ op: 'board.create', id: b, workspaceId: w, name: 'Plain', color: '#16a34a' }),
+      ),
+    ).toBe('applied');
+    expect(
+      refusal(
+        await publish(b, { secret: sealedFor('board', b, 'publication', b, 'secret'), keyring }),
+      ),
+    ).toBe('invalid');
+    expect(refusal(await publish(b))).toBe('applied');
+    expect(await publication(b)).toEqual({ keyring: null, secret: null });
+  });
+
+  it('moves on to a new epoch only with its keyring for the address, which is kept', async () => {
+    const { b } = await sealedBoard();
+    const secret = sealedFor('board', b, 'publication', b, 'secret');
+    expect(refusal(await publish(b, { secret, keyring }))).toBe('applied');
+    // Someone who cannot read the board still holds its key, so it needs a new epoch.
+    await dbAll(
+      database,
+      sql`INSERT INTO ${tablesOf(database).contentKey} (scope, scope_id, account_id, epoch, record, created_at, updated_at)
+          VALUES ('board', ${b}, ${'gone-account'}, 1, ${record}, ${NOW}, ${NOW}) RETURNING account_id`,
+    );
+    const rotate = { op: 'key.rotate', scope: 'board', scopeId: b, epoch: 2, record };
+    expect(refusal(await run(rotate))).toBe('invalid');
+    const board = () =>
+      dbGet<{ epoch: number | string }>(
+        database,
+        sql`SELECT key_epoch AS epoch FROM ${tablesOf(database).board} WHERE id = ${b}`,
+      );
+    // Refused, nothing moved: the epoch, the old holder and the publication are as they were.
+    expect(Number((await board())?.epoch)).toBe(1);
+    expect((await publication(b))?.keyring).toBe(keyring);
+    const next = `ring_${'N'.repeat(40)}`;
+    expect(refusal(await run({ ...rotate, publication: next }))).toBe('applied');
+    expect(Number((await board())?.epoch)).toBe(2);
+    expect(await publication(b)).toEqual({ keyring: next, secret });
+  });
+});

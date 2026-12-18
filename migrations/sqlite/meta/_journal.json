@@ -162,6 +162,13 @@
       "when": 1797580729258,
       "tag": "0022_add_card_carried",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1797586417307,
+      "tag": "0023_add_publication_keys",
+      "breakpoints": true
     }
   ]
 }

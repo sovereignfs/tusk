@@ -3,7 +3,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Database } from '../db/client';
 import { dbAll } from '../db/exec';
 import { testTarget } from '../db/test-support';
-import { renderBoard, renderCard, renderNotHere } from '../published/render';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { PublishedPage } from '../published/PublishedPage';
 import { makeStore } from '../sync/test-support';
 import { applyOp } from './apply';
 import { type Op, type OpRequest, TOKEN_PATTERN } from './format';
@@ -34,6 +36,9 @@ const published = async (token: string | undefined): Promise<PublishedBoard> => 
   if (!board) throw new Error('the board is not published');
   return board;
 };
+/** What the page draws of a board, or of one card of it, before any script runs. */
+const htmlOf = (board: PublishedBoard, cardId: string | null = null) =>
+  renderToStaticMarkup(createElement(PublishedPage, { board, cardId }));
 const publish = async (w: World, role: Role = 'boardOwner') => {
   const result = await apply(w, role, { op: 'board.publish', id: w.boards.publicBoard });
   return result.status === 'applied' ? result.rows.publication?.token : undefined;
@@ -156,9 +161,9 @@ describe(`publishing (${leg})`, () => {
     );
     // The archived card is not part of it.
     expect(JSON.stringify(board)).not.toContain('Old one');
-    const html =
-      renderBoard(board, 'NONCE', '1970-01-01') +
-      renderCard(board, w.cards.open, 'NONCE', '1970-01-01');
+    // A board that is not sealed carries no keyring.
+    expect(board.keyring).toBeNull();
+    const html = htmlOf(board) + htmlOf(board, w.cards.open);
     const everyone = [
       ...Object.values(w.accounts),
       'SECRET COMMENT',
@@ -174,12 +179,11 @@ describe(`publishing (${leg})`, () => {
       expect(JSON.stringify(board), secret).not.toContain(secret);
       expect(html, secret).not.toContain(secret);
     }
-    // It is a document with no script and nothing that reaches out, and the work is there.
+    // What it draws has nothing that reaches out, and the work is there.
     expect(html).not.toMatch(/<script|<link|<iframe|<img|<form|javascript:|\son[a-z]+\s*=/i);
     expect(html).toContain('Open one');
     expect(html).toContain('Plain words');
     expect(html).toContain('First step');
-    expect(html).toContain('noindex');
   });
 
   it('shows what a person wrote as text: markup in a title, a description, a label or a list is escaped', async () => {
@@ -211,8 +215,7 @@ describe(`publishing (${leg})`, () => {
       labelId: w.labels.publicBoard,
     });
     const board = await published(await publish(w));
-    const html =
-      renderBoard(board, 'N', '1970-01-01') + renderCard(board, w.cards.open, 'N', '1970-01-01');
+    const html = htmlOf(board) + htmlOf(board, w.cards.open);
     expect(html).not.toMatch(/<script|<svg|<img/i);
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;quoted&quot;');
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
@@ -227,13 +230,11 @@ describe(`publishing (${leg})`, () => {
       color: 'red;}</style><script>x</script>',
       labels: [{ id: 'l', name: 'x', color: 'url(javascript:1)' }],
     };
-    const html = renderBoard(hostile, 'N', '1970-01-01');
-    expect(html).not.toMatch(/<script|javascript:/i);
-    expect(html).toContain('c-none');
+    const html = htmlOf(hostile);
+    expect(html).not.toMatch(/<script|javascript:|red;/i);
     // A card of the private board is not on this board's page.
-    expect(renderCard(board, w.cards.archived, 'N', '1970-01-01')).toBeUndefined();
-    expect(renderCard(board, id(), 'N', '1970-01-01')).toBeUndefined();
-    expect(renderNotHere('N')).toContain('noindex');
+    const cards = board.lists.flatMap((list) => list.cards.map((card) => card.id));
+    expect(cards).not.toContain(w.cards.archived);
   });
 
   it('writes activity for publishing and unpublishing, once', async () => {

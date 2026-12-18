@@ -136,9 +136,13 @@ export function DataSection() {
           {(published ?? []).map((each) => (
             <li key={each.boardId} className={styles.publishedRow}>
               <a href={`/b/${each.boardId}`}>{each.boardName}</a>
-              <a href={`/p/${each.token}`} className={styles.muted}>
-                {addressOf(each.token)}
-              </a>
+              {addressOf(each.token, each.secret) ? (
+                <a href={addressOf(each.token, each.secret)} className={styles.muted}>
+                  {addressOf(each.token, each.secret)}
+                </a>
+              ) : (
+                <span className={styles.muted}>Waiting for its key</span>
+              )}
               <Button
                 variant="secondary"
                 size="sm"

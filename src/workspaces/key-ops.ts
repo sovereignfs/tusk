@@ -102,6 +102,21 @@ export async function applyKeyOp(
       if (epoch === null) return 'invalid';
       return request.epoch <= epoch ? 'stale' : 'invalid';
     }
+    // A published board's address goes on reading it (task 20.5): its keyring, with the new epoch, under the link's secret, comes with the move or the move
+    // does not happen. A board that is not published takes none.
+    if (scope === 'board') {
+      const published = await dbGet<{ one: number }>(
+        tx,
+        sql`SELECT 1 AS one FROM ${t.publication} WHERE board_id = ${scopeId} AND keyring IS NOT NULL`,
+      );
+      // A refusal here undoes the move above with the rest of the transaction (`apply.ts` throws on it).
+      if (published && request.publication === undefined) return 'invalid';
+      if (published)
+        await dbAll(
+          tx,
+          sql`UPDATE ${t.publication} SET keyring = ${request.publication} WHERE board_id = ${scopeId} RETURNING board_id`,
+        );
+    }
     await dbAll(
       tx,
       sql`UPDATE ${t.contentKey} SET epoch = ${request.epoch}, record = ${request.record}, updated_at = ${now}

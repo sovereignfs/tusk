@@ -97,13 +97,13 @@ export const ARGUMENTS: Record<OpName, readonly string[]> = {
   'comment.delete': ['id'],
   'card.moveToBoard': ['id', 'boardId', 'listId', 'position', 'labelIds'],
   'card.clone': ['id', 'newId'],
-  'board.publish': ['id'],
+  'board.publish': ['id', 'secret', 'keyring'],
   'board.unpublish': ['id'],
   'key.keep': ['scope', 'scopeId', 'epoch', 'record'],
   'key.grant': ['scope', 'scopeId', 'accountId', 'epoch', 'record'],
   'key.link': ['scope', 'scopeId', 'accountId', 'token', 'epoch', 'record'],
   'key.unlink': ['scope', 'scopeId', 'accountId'],
-  'key.rotate': ['scope', 'scopeId', 'epoch', 'record'],
+  'key.rotate': ['scope', 'scopeId', 'epoch', 'record', 'publication'],
   'card.reseal': ['id', 'rows'],
 };
 
@@ -690,7 +690,23 @@ export function parseOp(value: unknown): Parsed<OpRequest> {
     case 'board.unpublish': {
       const id = uuid(value.id);
       if (!id.ok) return no('id: not an id');
-      return { ok: true, value: { opId: opId.value, op: kind, id: id.value } };
+      if (kind === 'board.unpublish' || (value.secret === undefined && value.keyring === undefined))
+        return { ok: true, value: { opId: opId.value, op: kind, id: id.value } };
+      // A sealed board's: both or neither. Their forms are checked against the board where it is held (`apply.ts`).
+      if (typeof value.secret !== 'string' || !isSealedContent(value.secret))
+        return no('secret: not sealed');
+      if (typeof value.keyring !== 'string' || !KEY_RECORD.test(value.keyring))
+        return no('keyring: not a record');
+      return {
+        ok: true,
+        value: {
+          opId: opId.value,
+          op: kind,
+          id: id.value,
+          secret: value.secret,
+          keyring: value.keyring,
+        },
+      };
     }
     case 'key.keep':
     case 'key.grant':
@@ -715,8 +731,21 @@ export function parseOp(value: unknown): Parsed<OpRequest> {
       if (typeof value.record !== 'string' || !KEY_RECORD.test(value.record))
         return no('record: not a record');
       const record = value.record;
-      if (kind === 'key.keep' || kind === 'key.rotate')
-        return { ok: true, value: { ...base, op: kind, epoch, record } };
+      if (kind === 'key.keep') return { ok: true, value: { ...base, op: kind, epoch, record } };
+      if (kind === 'key.rotate') {
+        if (value.publication === undefined)
+          return { ok: true, value: { ...base, op: kind, epoch, record } };
+        if (
+          value.scope !== 'board' ||
+          typeof value.publication !== 'string' ||
+          !KEY_RECORD.test(value.publication)
+        )
+          return no('publication: not a record');
+        return {
+          ok: true,
+          value: { ...base, op: kind, epoch, record, publication: value.publication },
+        };
+      }
       if (kind === 'key.grant')
         return { ok: true, value: { ...base, op: kind, accountId, epoch, record } };
       if (typeof value.token !== 'string' || !TOKEN_PATTERN.test(value.token))

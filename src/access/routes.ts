@@ -30,6 +30,8 @@ export const ROUTES: RouteRule[] = [
   { route: '/reset-password', page: { kind: 'public' } },
   // The page the service worker keeps (DESIGN.md §17.9): the same for everyone, with nothing of an account in it. Who is signed in is read on the device.
   { route: '/shell', page: { kind: 'public' } },
+  // A published board: anyone with its address (DESIGN.md §14.6).
+  { route: '/p/[token]', page: { kind: 'public' } },
   // The app, for someone signed in: the layout around it (`app/(app)/layout.tsx`) finds who, and each page asks for itself as well.
   // Settings (DESIGN.md §19): a page of its own, and a dialog over another page by an intercepting route at the same address.
   { route: '/account', page: { kind: 'account' } },
@@ -125,7 +127,7 @@ export const ROUTES: RouteRule[] = [
   // The server's part of an import (DESIGN.md §20.2): into a workspace the person is in, or as workspaces of their own; one transaction, checked again here.
   { route: '/api/import', methods: { POST: { kind: 'account' } } },
   // A published board (DESIGN.md §14.6): anyone with the address. It changes nothing, shows the work and no people, and is limited per address.
-  { route: '/p/[token]', methods: { GET: { kind: 'public' } } },
+
   { route: '/api/boards/[id]/destinations', methods: { GET: { kind: 'account' } } },
   { route: '/api/boards/[id]/people', methods: { GET: { kind: 'account' } } },
   { route: '/api/boards/[id]/archived', methods: { GET: { kind: 'account' } } },

@@ -1020,19 +1020,14 @@ test('a board is published from its Share dialog, readable signed out with the w
   const open = await stranger.get(path);
   expect(open.status()).toBe(200);
   expect(open.headers()['x-robots-tag']).toContain('noindex');
-  expect(open.headers()['content-security-policy']).toContain("default-src 'none'");
-  expect(open.headers()['content-security-policy']).not.toContain('script-src');
+  // Its script is allowed by the request's nonce and nothing else (RFC 0001 §5): a sealed board is opened in the visitor's browser.
+  const policy = open.headers()['content-security-policy'] ?? '';
+  expect(policy).toMatch(/script-src[^;]*'nonce-/);
+  expect(policy).not.toMatch(/script-src[^;]*'unsafe-inline'/);
   const html = await open.text();
   expect(html).toContain('Public plans');
   expect(html).toContain('Ship the thing');
-  for (const never of [
-    'Ada',
-    'owner@example.com',
-    'A private remark',
-    'Assigned',
-    '<script',
-    'commented',
-  ])
+  for (const never of ['Ada', 'owner@example.com', 'A private remark', 'Assigned', 'commented'])
     expect(html, never).not.toContain(never);
   // The card's own page: its description as text.
   const cardId = /href="\?card=([0-9a-f-]{36})"/.exec(html)?.[1] ?? '';
@@ -1040,9 +1035,19 @@ test('a board is published from its Share dialog, readable signed out with the w
   expect(detail).toContain('Do it');
   expect(detail).toContain('&lt;b&gt;carefully&lt;/b&gt;');
   expect(detail).not.toContain('A private remark');
-  expect((await stranger.get(`${path}?card=${crypto.randomUUID()}`)).status()).toBe(404);
-  expect((await stranger.get('/p/' + 'A'.repeat(43))).status()).toBe(404);
-  expect((await stranger.get('/p/short')).status()).toBe(404);
+  // A card not on it, an address that never was and one of the wrong shape are one answer: not here, and for no search engine. The page is streamed
+  // (the app's loading screen), so Next answers it as a 200 with `noindex` rather than a 404.
+  for (const nothing of [
+    `${path}?card=${crypto.randomUUID()}`,
+    '/p/' + 'A'.repeat(43),
+    '/p/short',
+  ]) {
+    const answer = await stranger.get(nothing);
+    const text = await answer.text();
+    expect(text, nothing).toContain('That is not here');
+    expect(text, nothing).toMatch(/<meta name="robots" content="noindex/);
+    expect(text, nothing).not.toContain('Public plans');
+  }
 
   // In a browser, signed out, it is a page.
   const anonymous = await page
@@ -1074,7 +1079,7 @@ test('a board is published from its Share dialog, readable signed out with the w
       .getByRole('dialog', { name: 'Share board' })
       .getByRole('button', { name: 'Publish board' }),
   ).toBeVisible();
-  expect((await stranger.get(path)).status()).toBe(404);
+  expect(await (await stranger.get(path)).text()).toContain('That is not here');
   await page
     .getByRole('dialog', { name: 'Share board' })
     .getByRole('button', { name: 'Publish board' })
@@ -1084,7 +1089,7 @@ test('a board is published from its Share dialog, readable signed out with the w
     .getByLabel('Public address')
     .inputValue();
   expect(new URL(again).pathname).not.toBe(path);
-  expect((await stranger.get(path)).status()).toBe(404);
+  expect(await (await stranger.get(path)).text()).toContain('That is not here');
   expect((await stranger.get(new URL(again).pathname)).status()).toBe(200);
   await stranger.dispose();
 
@@ -1100,7 +1105,7 @@ test('a board is published from its Share dialog, readable signed out with the w
   });
   expect(((await gone.json()) as { status: string }).status).toBe('applied');
   const after = await playwright.request.newContext({ baseURL: baseURL ?? 'http://localhost' });
-  expect((await after.get(new URL(again).pathname)).status()).toBe(404);
+  expect(await (await after.get(new URL(again).pathname)).text()).toContain('That is not here');
   await after.dispose();
   await page.goto('/');
   await page
