@@ -224,10 +224,10 @@ sealed anew, readers who hold only the new board's key see "Waiting for its key"
 value that is not in place yet, which the server cannot compare. Tested on the statements, in the role matrix, and with real keys from a move to opened
 there.
 
-**Done as a whole; `SEAL_NEW` stays off until 20.5:** nothing in 20.4 keeps a new workspace or board from being sealed now, but a published board, an
-export and a backup are still made on the server, which cannot read a sealed one. 20.5 moves them to the browser and turns sealing on.
+**Done as a whole; `SEAL_NEW` was off until 20.5:** nothing in 20.4 kept a new workspace or board from being sealed, but a published board, an export
+and a backup were still made on the server, which cannot read a sealed one. 20.5 moved them to the browser and turned sealing on.
 
-#### ⏳ 20.5 — Publishing, export, import and backup
+#### ✅ 20.5 — Publishing, export, import and backup
 
 **Goal:** the features that read content on the server do it in the browser.
 
@@ -279,6 +279,27 @@ is, restored with the key and not with another key or none; a file with nothing 
 the refusal of a file that did not fully open, failed them. In Chromium and WebKit, the export, import and backup tests, and a board exported from
 its menu (the file saved by the browser, with the work and no record). **Not yet:** an import of a sealed workspace or board makes plain ones, as
 every new workspace and board is plain until part 3; part 3 seals what an import makes as it seals what a person makes.
+
+**Part 3, sealing new workspaces and boards, done as:** **`SEAL_NEW` is on:** a workspace or board made by someone whose app key is open on the device
+is sealed, with a fresh keyring and their record of it, and its first list named and sealed in the browser. **An import is sealed as what a person
+makes is** (`src/portability/seal-import.ts`): fresh ids for every row, a keyring for each workspace and board with the importer's record, every text
+sealed for its new row; only the server's part is sent (`POST /api/import?sealed=1`; no Desk, no comments or activity, which import never wrote), and the
+server takes the ids as given and holds every value to its row, epoch 1, or refuses the whole import (`holdTo`, `import.ts`); a part with no record
+must hold nothing sealed. A file's workspace and board text may now be sealed text up to what its field's length seals to, and a part may carry a
+`keyRecord` (`validate.ts`). **Found in the browser, and fixed:** the browser never named a sealed board's first list, so every sealed board was refused
+(the server's check was right: the screen sent no `backlogName`, and `sealOp` sealed a new board's rows for a board the screen named, which a create
+has not); a card's dialog opened before the board's keys had arrived kept "Waiting for its key" in its checklist after they came (`useOpened` now
+counts a value opened only for the keys it was opened with). **Found in review, and fixed:** the content check found a workspace or board whether the
+caller could see it or not, so plain text sent for a sealed board someone cannot see was `invalid` rather than `not_found`, which says that it exists
+and is sealed; it now finds only what the caller can see (from task 20.4, slice (b)). Tests: an import sealed with real keys holds none of its words,
+validates, is kept under its own ids with the importer's records, and exports back to the words with the key; one with a value sealed for another row,
+or sealed values in a part with no record, is refused whole and makes nothing; a new board's first list is sealed for the board it makes (failed without
+the fix); someone who cannot see a sealed workspace or board is answered `not_found` for plain text in each kind of row (failed without the fix). In
+Chromium and WebKit, the board, workspace, Inbox, notification, filter, keyboard, import and export tests on sealed boards, rewritten where they read
+names from the server: the server holds a sealed board's words as ciphertext, its activity names nothing, a card moved to another board has its label
+sealed for that board, an import's copy is ciphertext on the server and plain on the screen, a change made "from somewhere else" is another tab of the
+same person, and a published sealed board's page from the server holds no word of it, opens in a browser with the key in the address, and says it has
+no key without it. **Not yet:** a workspace or board made before is plain until task 20.6 moves it; nothing here is audited (20.8).
 
 #### 📋 20.6 — Moving workspaces, and removing the operator key
 

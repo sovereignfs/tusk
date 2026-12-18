@@ -11,7 +11,14 @@ import {
   useState,
 } from 'react';
 import { openTree } from '../cipher/open-tree';
-import type { Op, OpReason, OpRefusal, OpResult, WorkspaceRow } from '../workspaces/format';
+import {
+  BACKLOG,
+  type Op,
+  type OpReason,
+  type OpRefusal,
+  type OpResult,
+  type WorkspaceRow,
+} from '../workspaces/format';
 import { sealOp } from '../workspaces/seal-op';
 import { useContentKeys } from './content-keys';
 import { showing, sorted } from './optimistic';
@@ -110,7 +117,12 @@ export function WorkspacesProvider({ children }: { children: ReactNode }) {
             request.op === 'workspace.create' ? 'workspace' : 'board',
             request.id,
           );
-          if (key) sent = { ...request, key };
+          if (key)
+            sent =
+              request.op === 'board.create'
+                ? // A sealed board's first list is named here, so that its name is sealed too: the server names it only on a board that is not.
+                  { ...request, key, backlogId: crypto.randomUUID(), backlogName: BACKLOG }
+                : { ...request, key };
         }
         sent = await sealOp(sent, {}, ringOf);
         const reply = await fetch('/api/ops', {

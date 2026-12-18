@@ -461,16 +461,17 @@ applied-mutation records go after 90 days. A device whose cursor is older than t
 ## 9. Encryption
 
 **Being replaced** by the suite's encryption ([RFC 0001](docs/rfcs/0001-the-suites-sign-in-and-encryption.md)), task by task (epic 20). **The Desk is
-done** (20.2, 20.3): every Desk is sealed under keys the server never holds. Boards and workspaces are still read by the server, under no key or the
-operator key (§9.5), until 20.4 to 20.6.
+done** (20.2, 20.3): every Desk is sealed under keys the server never holds. **A new workspace or board is sealed too** (20.4, 20.5), under keys only
+the people who read it hold; one made before is still read by the server, under no key or the operator key (§9.5), until 20.6 moves it.
 
-|                  | The Desk (every account)                                           | Boards and workspaces                         |
-| ---------------- | ------------------------------------------------------------------ | --------------------------------------------- |
-| Sealed by        | The person's browser, always                                       | Nobody, or the server under the operator key  |
-| Who can read it  | Only that person's devices                                         | The server, and so the operator               |
-| Protects against | Reading the database, dumps and backups, including by the operator | With the operator key, a stolen database only |
+|                  | The Desk (every account)                                           | A new workspace or board         | One made before 20.5                          |
+| ---------------- | ------------------------------------------------------------------ | -------------------------------- | --------------------------------------------- |
+| Sealed by        | The person's browser, always                                       | The browser of whoever writes it | Nobody, or the server under the operator key  |
+| Who can read it  | Only that person's devices                                         | Only its readers' devices        | The server, and so the operator               |
+| Protects against | Reading the database, dumps and backups, including by the operator | The same, for everyone not on it | With the operator key, a stolen database only |
 
-Settings says so in a sentence: "Only you can read your Desk. Boards are shared, and the server can still read them. Not yet audited."
+Settings says so in a sentence: "Only you can read your Desk, and only the people on a board can read it. A board made before this version can still be
+read by the server until it moves. Not yet audited."
 
 ### 9.1 The keys
 
@@ -1215,7 +1216,10 @@ key of the person's own is carried as the server holds it, in files marked end t
 - **Comments and activity are not imported:** the file keeps them as a record, and a new board's history starts with its import (one row, "imported this board from a file"). An archived card stays archived; the board is made open.
 - **A file that fails validation changes nothing.** 50 MB at most, and every field within its limits (§7.1). It goes to the server as one request and one
   transaction, the Desk's part encrypted first on an encrypted Desk. **A backup's sealed workspaces and boards are opened in the browser first**, with the
-  records it carries and the person's app key, before it is read; the server refuses a file with anything sealed in it (RFC 0001 §5).
+  records it carries and the person's app key, before it is read. **What an import makes is sealed as what a person makes is:** for a person whose new
+  workspaces and boards are sealed, the browser gives every row a new id, each workspace and board a fresh keyring and the person's record of it, and
+  seals every text for its new row (`src/portability/seal-import.ts`); only that part goes (`POST /api/import?sealed=1`), and the server takes its ids
+  and holds each value to its row, or refuses the whole import. Any other file with something sealed in it is refused (RFC 0001 §5).
 - **It reads the tasks plugin's file too,** `{ pluginId: "fs.sovereign.tasks", schemaVersion: 1, data }`, into the Desk: lists become lists, tasks
   cards, subtasks checklist items, notes descriptions, and each series gets an anchor from its open occurrence. The kanban plugin had no export, so there
   is nothing of it to read.
@@ -1277,8 +1281,8 @@ tusk/2026-11-06_14-30-00.json
 
 ### 21.5 Privacy
 
-Until the Desk is sealed (§9.3) its part of the file is **plain text** on GitHub's servers, and boards always are. So **only a private repository can be
-connected,** each backup checks again, and Settings says plainly what is being sent and where. **It is each person's own choice and own repository.**
+A sealed Desk, workspace or board is ciphertext in the file; a workspace or board made before task 20.5 is **plain text** on GitHub's servers until task
+20.6 moves it. So **only a private repository can be connected,** each backup checks again, and Settings says plainly what is being sent and where. **It is each person's own choice and own repository.**
 Disconnecting and deleting the account delete the connection and its credential; neither touches the repository.
 
 ## 22. Account deletion and signing out

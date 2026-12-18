@@ -24,7 +24,13 @@ export async function sealOp<T extends Op>(
     if (typeof value !== 'string' || value === '') continue;
     const row = out[each.row];
     if (typeof row !== 'string') continue;
-    const scopeId = each.scope === 'workspace' || each.table === 'board' ? row : where.boardId;
+    // A board's own rows are sealed for it; a row on a board, for the board the operation is on: the one it makes, for a create (its first list).
+    const scopeId =
+      each.scope === 'workspace' || each.table === 'board'
+        ? row
+        : op.op === 'board.create'
+          ? op.id
+          : where.boardId;
     if (!scopeId) continue;
     const ring = ringOf(each.scope, scopeId);
     if (!ring) continue;

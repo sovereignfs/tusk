@@ -27,6 +27,7 @@ import {
   type ListRow,
   type Role,
   WORKSPACE_LIMITS,
+  BACKLOG,
 } from './format';
 import { carriedRows, inPlace, markCarried } from './carry';
 import { open, openText, seal, sealText } from './content';
@@ -89,7 +90,7 @@ export async function applyOp(
       if (fresh.length === 0) return { status: 'applied', replay: true, rows: {} } as const;
 
       // Content goes where it says it is for, sealed or not as its container is (task 20.4): by its form, since it is not read.
-      const content = await contentRefusal(tx, request);
+      const content = await contentRefusal(tx, accountId, request);
       if (content) throw new Refused(content);
       const before = await capture(tx, request);
       const rows = await run(tx, accountId, request, options.now, target);
@@ -251,7 +252,7 @@ async function run(
             VALUES (${request.id}, ${accountId}, ${request.workspaceId}, 'owner', ${now}) RETURNING account_id`,
       );
       const backlog = request.backlogId ?? crypto.randomUUID();
-      const backlogName = request.backlogName ?? 'Backlog';
+      const backlogName = request.backlogName ?? BACKLOG;
       const listed = await dbAll(
         tx,
         sql`INSERT INTO ${t.boardList} (id, board_id, name, position, created_at, updated_at)

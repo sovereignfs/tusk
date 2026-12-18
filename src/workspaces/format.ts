@@ -786,3 +786,6 @@ export interface Publication {
 
 /** The token of a published board: 32 random bytes in base64url is 43 characters. */
 export const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
+/** The name of a board's first list (DESIGN.md §14.1): given by the server to a board that is not sealed, and sealed in the browser for one that is. */
+export const BACKLOG = 'Backlog';

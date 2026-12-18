@@ -4,6 +4,7 @@ import type { Database } from '../db/client';
 import { dbGet } from '../db/exec';
 import type { OpRefusal, OpRequest } from './format';
 import { SEALED_ARGS } from './sealed-args';
+import { boardsVisibleTo, workspacesOf } from './can';
 import { tablesOf } from './tables';
 
 /**
@@ -17,10 +18,13 @@ import { tablesOf } from './tables';
  *
  * The container of a row that exists is the one it is in, never the one the value names; of a new row, the one the operation puts it in. A row or container
  * this cannot find is left to the operation, which refuses what is not the caller's as it always does: this decides only the form, and says nothing of
- * who may write. A new workspace or board is sealed when the create carries its creator's key (epoch 1).
+ * who may write. **It finds only a workspace or board the caller can see,** so that one they cannot is not found here either, and the operation's refusal
+ * (`not_found`) is the one answer: whether it exists, and whether it is sealed, is not told to someone who cannot see it. A new workspace or board is
+ * sealed when the create carries its creator's key (epoch 1).
  */
 export async function contentRefusal(
   tx: Database,
+  accountId: string,
   request: OpRequest,
 ): Promise<OpRefusal | undefined> {
   const args = SEALED_ARGS[request.op];
@@ -34,7 +38,7 @@ export async function contentRefusal(
     if (typeof value !== 'string' || value === '') continue;
     const row = values[each.row];
     if (typeof row !== 'string') continue;
-    const container = await containerOf(tx, request, each.scope, each.table, row);
+    const container = await containerOf(tx, accountId, request, each.scope, each.table, row);
     if (!container) continue;
     const sealed = readSealed(value);
     if (container.epoch === null) {
@@ -66,6 +70,7 @@ const epochOf = (value: number | string | null | undefined) =>
 
 async function containerOf(
   tx: Database,
+  accountId: string,
   request: OpRequest,
   scope: 'workspace' | 'board',
   table: string,
@@ -75,10 +80,17 @@ async function containerOf(
   // A new workspace or board: sealed if its creator sent its key.
   if (request.op === 'workspace.create' || request.op === 'board.create')
     return { id: request.id, epoch: request.key ? request.key.epoch : null };
+  const seen = sql`id IN ${boardsVisibleTo(tx, accountId)}`;
   if (scope === 'workspace')
-    return found(tx, sql`SELECT id, key_epoch AS epoch FROM ${t.workspace} WHERE id = ${row}`);
+    return found(
+      tx,
+      sql`SELECT id, key_epoch AS epoch FROM ${t.workspace} WHERE id = ${row} AND id IN ${workspacesOf(tx, accountId)}`,
+    );
   if (table === 'board')
-    return found(tx, sql`SELECT id, key_epoch AS epoch FROM ${t.board} WHERE id = ${row}`);
+    return found(
+      tx,
+      sql`SELECT id, key_epoch AS epoch FROM ${t.board} WHERE id = ${row} AND ${seen}`,
+    );
   const boardOfRow: Record<string, SQL> = {
     board_list: sql`SELECT board_id AS id FROM ${t.boardList} WHERE id = ${row}`,
     card: sql`SELECT board_id AS id FROM ${t.card} WHERE id = ${row}`,
@@ -91,7 +103,10 @@ async function containerOf(
   // A new row: the board the operation puts it on.
   if (!boardId) boardId = await boardOfNew(tx, request);
   if (!boardId) return undefined;
-  return found(tx, sql`SELECT id, key_epoch AS epoch FROM ${t.board} WHERE id = ${boardId}`);
+  return found(
+    tx,
+    sql`SELECT id, key_epoch AS epoch FROM ${t.board} WHERE id = ${boardId} AND ${seen}`,
+  );
 }
 
 async function boardOfNew(tx: Database, request: OpRequest): Promise<string | undefined> {

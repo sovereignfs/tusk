@@ -5,6 +5,8 @@ import { useContentKeys } from '../boards/content-keys';
 import { useWorkspaces } from '../boards/workspaces';
 import { hasSealed } from '../cipher/sealed-form';
 import { openFile } from '../portability/open-file';
+import { sealImport, serverPart } from '../portability/seal-import';
+import { serialise } from '../portability/format';
 import { cardCount, checkCount, listsOf } from '../local/store';
 import { importDesk, type ImportedDesk } from '../portability/import-desk';
 import {
@@ -48,7 +50,7 @@ export function ImportSection() {
   const client = useSync();
   const workspaces = useWorkspaces();
   const key = useKey();
-  const { ringOf, fromRecord } = useContentKeys();
+  const { ringOf, fromRecord, sealing, newKey } = useContentKeys();
   const [stage, setStage] = useState<Stage>({ kind: 'idle' });
   const [target, setTarget] = useState('');
 
@@ -102,7 +104,7 @@ export function ImportSection() {
 
   async function run() {
     if (stage.kind !== 'ready') return;
-    const { file, source } = stage;
+    const { file } = stage;
     setStage({ kind: 'working' });
     try {
       // A Desk sealed with a key (a backup of an account that has one) is opened with the key this Desk has, and imported like any other under new ids, which
@@ -146,10 +148,34 @@ export function ImportSection() {
         const workspace = file.scope === 'board' ? target : '';
         if (file.scope === 'board' && workspace === '')
           return setStage({ kind: 'failed', message: 'Choose a workspace for the board.' });
-        const reply = await fetch(
-          `/api/import${workspace ? `?workspace=${encodeURIComponent(workspace)}` : ''}`,
-          { method: 'POST', headers: { 'content-type': 'application/json' }, body: source },
-        );
+        // Only the server's part goes, and for a person whose new boards are sealed, sealed here for its new rows (task 20.5).
+        let body: string;
+        try {
+          body = serialise(
+            sealing
+              ? await sealImport(file, async (scope, scopeId) => {
+                  const made = await newKey(scope, scopeId);
+                  const ring = ringOf(scope, scopeId);
+                  if (!made || !ring) throw new Error('no key');
+                  return { ring, record: made.record };
+                })
+              : serverPart(file),
+          );
+        } catch {
+          return setStage({
+            kind: 'failed',
+            message:
+              'Your key is not open on this device, so this cannot be imported yet. Nothing was imported.',
+          });
+        }
+        const query = new URLSearchParams();
+        if (workspace) query.set('workspace', workspace);
+        if (sealing) query.set('sealed', '1');
+        const reply = await fetch(`/api/import${query.size > 0 ? `?${query}` : ''}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body,
+        });
         if (!reply.ok) {
           const body = (await reply.json().catch(() => ({}))) as { error?: string };
           return setStage({

@@ -55,8 +55,10 @@ export const POST = accountRoute(async ({ request, accountId }) => {
   const read = validateFile(source);
   if (!read.ok) return json(400, { error: read.error });
   const { file } = read;
-  // A sealed workspace or board is opened in the browser before it is imported (RFC 0001 §5, task 20.5): ciphertext taken here would be kept as text.
-  if (sealedIn(file))
+  // A backup's sealed workspaces and boards are opened in the browser before they are imported (RFC 0001 §5, task 20.5): ciphertext taken here would be
+  // kept as text. An import sealed in the browser for new rows says so (`?sealed=1`), and each of its values is held to the row it is for.
+  const sealedImport = new URL(request.url).searchParams.get('sealed') === '1';
+  if (!sealedImport && sealedIn(file))
     return json(400, { error: 'a sealed file is opened in the browser before it is imported' });
   const database = await getDatabase();
   const directory = authDirectory(await getAuthStore());
@@ -77,6 +79,8 @@ export const POST = accountRoute(async ({ request, accountId }) => {
   if (!result.ok)
     return result.reason === 'not_found'
       ? json(404, { error: 'not found' })
-      : json(422, { error: 'that would take the account over a limit' });
+      : result.reason === 'invalid'
+        ? json(400, { error: 'its sealed parts are not sealed for where they go' })
+        : json(422, { error: 'that would take the account over a limit' });
   return json(200, result.imported);
 });

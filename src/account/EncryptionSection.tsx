@@ -14,8 +14,8 @@ export function EncryptionSection() {
     <div className={styles.group}>
       <h2>Encryption</h2>
       <p>
-        Only you can read your Desk. Boards are shared, and the server can still read them. Not yet
-        audited.
+        Only you can read your Desk, and only the people on a board can read it. A board made before
+        this version can still be read by the server until it moves. Not yet audited.
       </p>
       {key.status === 'loading' ? <p className={styles.hint}>…</p> : null}
       {key.status === 'plain' && !key.available ? (

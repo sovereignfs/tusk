@@ -186,7 +186,11 @@ test('a board file is put into a workspace the person chooses, by the server', a
   const boards = (await (await page.request.get(`/api/workspaces/${workspace}/boards`)).json()) as {
     boards: { name: string }[];
   };
-  expect(boards.boards.filter((each) => each.name === 'To copy')).toHaveLength(2);
+  // The copy is sealed in the browser as anything new is (task 20.5): the server holds its name as ciphertext, and the one made in plain as it was.
+  expect(boards.boards.filter((each) => each.name === 'To copy')).toHaveLength(1);
+  expect(boards.boards.filter((each) => /^b1\.1\.board\./.test(each.name))).toHaveLength(1);
+  await page.goto(`/w/${workspace}`);
+  await expect(page.getByRole('link', { name: /To copy/ })).toHaveCount(2);
 
   // The workspace goes, so that the account's sidebar is as it was for the next test.
   await op({ op: 'workspace.delete', id: workspace, name: wsName });

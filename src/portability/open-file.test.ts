@@ -16,7 +16,8 @@ import { applyOp } from '../workspaces/apply';
 import { exportOwned } from '../workspaces/export';
 import { importWorkspaces, sealedIn } from '../workspaces/import';
 import { parseOp } from '../workspaces/validate';
-import { envelope } from './format';
+import { type BoardPart, type WorkspacePart, envelope, serialise } from './format';
+import { sealImport } from './seal-import';
 import { type FromRecord, openFile } from './open-file';
 import { validateFile } from './validate';
 
@@ -202,5 +203,140 @@ describe(`sealed workspaces exported, backed up and restored (${leg})`, () => {
       ok: true,
       value: { workspaces: [{ ...file.workspaces[0], keyRecord: undefined }] },
     });
+  });
+});
+
+describe(`an import sealed in the browser (${leg})`, () => {
+  const keyFor = (made: Map<string, Keyring>) => async (scope: KeyScope, scopeId: string) => {
+    const ring = newKeyring();
+    made.set(`${scope}:${scopeId}`, ring);
+    return { ring, record: await wrapKeyring(ring, appKey, { accountId: ada, scope, scopeId }) };
+  };
+  const plainFile = () =>
+    validateFile(
+      JSON.stringify({
+        format: 'tusk',
+        version: 1,
+        exportedAt: new Date(NOW).toISOString(),
+        scope: 'workspace',
+        workspace: {
+          id: id(),
+          name: 'Orchard',
+          people: [],
+          boards: [
+            {
+              id: id(),
+              name: 'Pruning',
+              color: '#16a34a',
+              description: 'Every winter',
+              visibility: 'public',
+              archived: false,
+              labels: [
+                { id: 'aaaaaaaa-0000-4000-8000-000000000001', name: 'Apples', color: '#dc2626' },
+              ],
+              lists: [
+                {
+                  id: id(),
+                  name: 'To do',
+                  position: 'a0',
+                  cards: [
+                    {
+                      id: id(),
+                      title: 'Cut back the pear',
+                      description: '',
+                      dueDate: null,
+                      dueTime: null,
+                      dueEnd: null,
+                      position: 'a0',
+                      archived: false,
+                      labels: ['aaaaaaaa-0000-4000-8000-000000000001'],
+                      assignees: [],
+                      checklist: [
+                        { id: id(), title: 'Find the saw', completedAt: null, position: 'a0' },
+                      ],
+                      comments: [],
+                    },
+                  ],
+                },
+              ],
+              activity: [],
+            },
+          ],
+        },
+      }),
+    );
+
+  it('is kept as sealed, with its ids and the importer’s records, and exports back to the words', async () => {
+    const read = plainFile();
+    if (!read.ok) throw new Error(read.error);
+    const made = new Map<string, Keyring>();
+    const sealed = await sealImport(read.file, keyFor(made));
+    const text = serialise(sealed);
+    for (const word of [
+      'Orchard',
+      'Pruning',
+      'Every winter',
+      'Apples',
+      'To do',
+      'Cut back',
+      'Find the saw',
+    ])
+      expect(text, word).not.toContain(word);
+    // It reads as a file, and imports with its ids as given.
+    const again = validateFile(text);
+    if (!again.ok) throw new Error(again.error);
+    const workspace = again.file.workspace;
+    if (!workspace) throw new Error('no workspace');
+    expect(await importWorkspaces(database, directory, ada, [workspace], NOW)).toMatchObject({
+      ok: true,
+      imported: { workspaces: 1, boards: 1, cards: 1 },
+    });
+    // What the server keeps is what came: exported, it opens with the importer's key into the words.
+    const exported = (await exportOwned(database, directory, ada)).find(
+      (each) => each.id === workspace.id,
+    );
+    if (!exported) throw new Error('not kept under its id');
+    expect(exported.keyRecord).toBe(workspace.keyRecord);
+    const opened = await openFile(exported, nothingHeld, fromRecordWith(appKey));
+    if (!opened.ok) throw new Error('not opened');
+    const plain = JSON.stringify(opened.value);
+    for (const word of [
+      'Orchard',
+      'Pruning',
+      'Every winter',
+      'Apples',
+      'To do',
+      'Cut back the pear',
+      'Find the saw',
+    ])
+      expect(plain, word).toContain(word);
+  });
+
+  it('is refused whole for a value sealed for another row, or anything sealed in a part with no record', async () => {
+    const read = plainFile();
+    if (!read.ok) throw new Error(read.error);
+    const sealed = await sealImport(read.file, keyFor(new Map()));
+    const workspace = sealed.workspace as WorkspacePart;
+    const board = workspace.boards[0] as BoardPart;
+    const list = board.lists[0];
+    const card = list?.cards[0];
+    if (!list || !card) throw new Error('no card');
+    // The card's title passed off as the list's name.
+    const swapped: WorkspacePart = {
+      ...workspace,
+      boards: [{ ...board, lists: [{ ...list, name: card.title }] }],
+    };
+    const before = (await exportOwned(database, directory, ada)).length;
+    expect(await importWorkspaces(database, directory, ada, [swapped], NOW)).toEqual({
+      ok: false,
+      reason: 'invalid',
+    });
+    // Sealed values with no record to say the part is sealed.
+    const { keyRecord: _w, ...unmarked } = workspace;
+    const { keyRecord: _b, ...board_ } = board;
+    expect(
+      await importWorkspaces(database, directory, ada, [{ ...unmarked, boards: [board_] }], NOW),
+    ).toEqual({ ok: false, reason: 'invalid' });
+    expect((await exportOwned(database, directory, ada)).length).toBe(before);
   });
 });

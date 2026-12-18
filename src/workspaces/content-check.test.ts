@@ -204,6 +204,27 @@ describe(`content written to a sealed board (${leg})`, () => {
     );
   });
 
+  it('tells someone who cannot see the board nothing: plain text or a sealed value from them is not found, as anything of theirs there is', async () => {
+    const { w, b, backlog, card } = await sealedBoard();
+    const stranger = crypto.randomUUID();
+    const as = async (who: string, value: Record<string, unknown>) => {
+      const parsed = parseOp({ opId: crypto.randomUUID(), ...value });
+      if (!parsed.ok) throw new Error(parsed.reason);
+      return refusal(await applyOp(database, who, parsed.value, { now: NOW }));
+    };
+    // Each kind of container: a workspace's own row, a board's own row, a row on a board, and a new row on a board.
+    for (const op of [
+      { op: 'workspace.rename', id: w, name: 'Plain' },
+      { op: 'board.update', id: b, name: 'Plain', color: '#16a34a', description: '' },
+      { op: 'card.rename', id: card, title: 'Plain' },
+      { op: 'list.create', id: id(), boardId: b, name: 'Plain', position: 'a5' },
+      { op: 'card.create', id: id(), listId: backlog, title: 'Plain', position: 'a1' },
+    ])
+      expect(await as(stranger, op), op.op).toBe('not_found');
+    // The same, from its owner, is refused for its form.
+    expect(await as(ada, { op: 'card.rename', id: card, title: 'Plain' })).toBe('invalid');
+  });
+
   it('answers stale to a value sealed under an epoch that is no longer the latest', async () => {
     const { b, card } = await sealedBoard();
     await dbAll(

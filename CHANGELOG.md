@@ -31,6 +31,8 @@ release after this one no longer reads that key, so open every such Desk once be
   interrupted, by the next editor who opens the board. A move to or from an encrypted board keeps the card's labels by name and colour, as before.
 - **A new key when someone stops reading** a sealed workspace or board (removed, left, a board made private): the next time anyone who still reads it
   has Tusk open, it makes a new key and hands it only to those who still read. What they read before stays theirs.
+- **New workspaces and boards are end-to-end encrypted:** only the people on them can read them, and the server keeps what they say as ciphertext. What
+  an import makes is encrypted the same way. Workspaces and boards made before this version are unchanged until a later version moves them.
 - **Exports and backups of sealed boards:** an export is opened in your browser before it is saved, so the file you keep is plain. A backup holds
   sealed boards as they are stored, with your own records of their keys, and opens when you import it with your key, and not with anyone else's.
   Exporting a board or a workspace now saves the file from the page rather than from a link.
@@ -63,6 +65,9 @@ release after this one no longer reads that key, so open every such Desk once be
 
 - A sign-in through Sovereign whose ID token is signed by a key Sovereign does not publish is refused (the SDK now checks the signature).
 - Deleting your account removes the session's cookie from the browser too.
+- Someone who cannot see a sealed board is answered "not found" for anything they send about it, as for any other board, rather than being told it
+  is sealed.
+- A card opened at its own address shows its checklist once the board's keys arrive, instead of "Waiting for its key".
 
 ## [0.6.0] - 2026-11-23
 

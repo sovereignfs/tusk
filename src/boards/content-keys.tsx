@@ -29,11 +29,11 @@ import type { NewKey } from '../workspaces/keys';
  * the app key is open and opened with it, **held in memory and never on the device**, as boards are (§14.7). A new workspace or board gets its key here, in
  * the browser of the person who makes it, with their record of it for the create to carry.
  *
- * `SEAL_NEW` is whether a new workspace or board is sealed. Everything of task 20.4 is in place (keys handed on, new epochs, a carried card sealed anew);
- * **it stays off until task 20.5**, which moves publishing, export and backup to the browser: until then the server makes them and cannot read a sealed
- * board. Everything else here works either way, and opens what is sealed.
+ * `SEAL_NEW` is whether a new workspace or board is sealed: **on since task 20.5**, which moved publishing, export, import and backup to the browser.
+ * It is off only where this person has no app key open (an instance whose server seals for itself, or a key not yet open), and then a new workspace or
+ * board is made as before. Existing ones stay as they are until task 20.6 moves them.
  */
-export const SEAL_NEW = false;
+export const SEAL_NEW = true;
 
 interface ContentKeys {
   /** The records have been read and opened, or there is nothing to read them with (no app key, or an instance whose server seals for itself). */
@@ -256,19 +256,21 @@ export function useOpened<T>(value: T): { value: T; ready: boolean } {
   const { ringOf } = useContentKeys();
   const sealed = useMemo(() => hasSealed(value), [value]);
   const masked = useMemo(() => (sealed ? maskTree(value) : value), [sealed, value]);
-  const [opened, setOpened] = useState<{ from: T; value: T } | undefined>(undefined);
+  // What was opened, from which value and **with which keys**: a key that arrives makes it not ready until it has been opened with that key too, so that
+  // what takes its fields once (a card's dialog) is never given what was opened before the key came.
+  const [opened, setOpened] = useState<{ from: T; with: RingOf; value: T } | undefined>(undefined);
   useEffect(() => {
     if (!sealed) return undefined;
     let stop = false;
     void openTree(value, ringOf).then((result) => {
-      if (!stop) setOpened({ from: value, value: result.value });
+      if (!stop) setOpened({ from: value, with: ringOf, value: result.value });
     });
     return () => {
       stop = true;
     };
   }, [ringOf, sealed, value]);
   if (!sealed) return { value, ready: true };
-  return opened && opened.from === value
+  return opened && opened.from === value && opened.with === ringOf
     ? { value: opened.value, ready: true }
     : { value: masked, ready: false };
 }

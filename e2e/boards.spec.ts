@@ -76,10 +76,10 @@ test('a board is made from the workspace’s tile with Backlog, its lists are ad
 }) => {
   await signedIn(page);
   const { workspace } = await makeBoard(page);
-  expect(await lists(page)).toEqual(['Backlog']);
+  await expect.poll(() => lists(page)).toEqual(['Backlog']);
   await addList(page, 'Doing');
   await addList(page, 'Done');
-  expect(await lists(page)).toEqual(['Backlog', 'Doing', 'Done']);
+  await expect.poll(() => lists(page)).toEqual(['Backlog', 'Doing', 'Done']);
 
   // Renamed from its menu.
   await page.getByRole('button', { name: 'List options for Doing' }).click();
@@ -140,24 +140,14 @@ test('a list is picked up by its title and put down with the keyboard', async ({
 
 test('a change made from somewhere else shows when the person comes back to the board', async ({
   page,
-  baseURL,
 }) => {
   await signedIn(page);
   const { workspace } = await makeBoard(page);
-  const board = new URL(page.url()).pathname.split('/').pop() ?? '';
-  const origin = new URL(baseURL ?? 'http://localhost').origin;
-  const made = await page.request.post('/api/ops', {
-    headers: { origin },
-    data: {
-      opId: crypto.randomUUID(),
-      op: 'list.create',
-      id: crypto.randomUUID(),
-      boardId: board,
-      name: 'From elsewhere',
-      position: 'a5',
-    },
-  });
-  expect(((await made.json()) as { status: string }).status).toBe('applied');
+  // Somewhere else is another tab of the same person, which seals what it sends as this one does (task 20.5).
+  const elsewhere = await page.context().newPage();
+  await elsewhere.goto(page.url());
+  await addList(elsewhere, 'From elsewhere');
+  await elsewhere.close();
   await expect(page.getByRole('heading', { level: 2, name: 'From elsewhere' })).toHaveCount(0);
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.getByRole('heading', { level: 2, name: 'From elsewhere' })).toBeVisible();
@@ -236,7 +226,7 @@ test('cards are added at the top of a list, moved by the keyboard and the pointe
   await addCard(page, 'Backlog', 'Second');
   await addCard(page, 'Backlog', 'Third');
   // A new card goes to the top.
-  expect(await cardsOf(page, 'Backlog')).toEqual(['Third', 'Second', 'First']);
+  await expect.poll(() => cardsOf(page, 'Backlog')).toEqual(['Third', 'Second', 'First']);
 
   // The keyboard alone: pick up, one step down, put down. It lands where it was announced.
   const third = page.locator('section[aria-label="Backlog"]').getByLabel('Third', { exact: true });
@@ -261,11 +251,11 @@ test('cards are added at the top of a list, moved by the keyboard and the pointe
   await page.waitForTimeout(200);
   await page.mouse.up();
   await expect.poll(() => cardsOf(page, 'Doing')).toEqual(['First']);
-  expect(await cardsOf(page, 'Backlog')).toEqual(['Second', 'Third']);
+  await expect.poll(() => cardsOf(page, 'Backlog')).toEqual(['Second', 'Third']);
 
   await page.reload();
-  expect(await cardsOf(page, 'Doing')).toEqual(['First']);
-  expect(await cardsOf(page, 'Backlog')).toEqual(['Second', 'Third']);
+  await expect.poll(() => cardsOf(page, 'Doing')).toEqual(['First']);
+  await expect.poll(() => cardsOf(page, 'Backlog')).toEqual(['Second', 'Third']);
   await cleanUp(page, workspace);
 });
 
@@ -276,13 +266,13 @@ test('a card is archived from its menu, listed under Archived cards, restored to
   const { workspace } = await makeBoard(page);
   await addCard(page, 'Backlog', 'Keep');
   await addCard(page, 'Backlog', 'Old');
-  expect(await cardsOf(page, 'Backlog')).toEqual(['Old', 'Keep']);
+  await expect.poll(() => cardsOf(page, 'Backlog')).toEqual(['Old', 'Keep']);
 
   await page.getByRole('button', { name: 'Old', exact: true }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Archive' }).click();
   await expect.poll(() => cardsOf(page, 'Backlog')).toEqual(['Keep']);
   await page.reload();
-  expect(await cardsOf(page, 'Backlog')).toEqual(['Keep']);
+  await expect.poll(() => cardsOf(page, 'Backlog')).toEqual(['Keep']);
 
   await openFromMenu(page, 'Archived cards');
   const dialog = page.getByRole('dialog', { name: 'Archived cards' });
@@ -311,7 +301,7 @@ test('a card is archived from its menu, listed under Archived cards, restored to
     .getByRole('dialog', { name: 'Archived cards' })
     .getByRole('button', { name: 'Close' })
     .click();
-  expect(await cardsOf(page, 'Backlog')).toEqual(['Keep']);
+  await expect.poll(() => cardsOf(page, 'Backlog')).toEqual(['Keep']);
   await cleanUp(page, workspace);
 });
 
@@ -442,15 +432,17 @@ test('a board’s settings change its name, colour and description; archiving ma
   await page.reload();
   await expect(page.getByText('This board is archived and read-only for everyone.')).toBeVisible();
   // The operation itself refuses too, from the owner.
+  // One with no content, since the board is sealed and plain text would be refused for its form before anything else.
   const board = new URL(page.url()).pathname.split('/')[2] ?? '';
+  const read = (await (await page.request.get(`/api/boards/${board}`)).json()) as {
+    lists: { id: string }[];
+  };
   const refused = await page.request.post('/api/ops', {
     headers: { origin: new URL(page.url()).origin },
     data: {
       opId: crypto.randomUUID(),
-      op: 'list.create',
-      id: crypto.randomUUID(),
-      boardId: board,
-      name: 'No',
+      op: 'list.move',
+      id: read.lists[0]?.id,
       position: 'a5',
     },
   });
@@ -833,12 +825,16 @@ test('a board’s activity is a dialog from its menu, a card’s is a tab of its
   const after = (await (await page.request.get(`/api/cards/${cardId}/activity`)).json()) as {
     activity: { text: string }[];
   };
-  expect(after.activity.map((a) => a.text)).toEqual([
-    'Ada deleted Watched closely',
-    'Ada archived Watched closely',
-    'Ada renamed Watched to Watched closely',
-    'Ada added Watched to Backlog',
+  // The server keeps what happened and not what was named: the card's names are sealed, and the page says them (below).
+  const texts = after.activity.map((a) => a.text);
+  expect(texts).toHaveLength(4);
+  expect(texts.map((text) => text.split(' ').slice(0, 2).join(' '))).toEqual([
+    'Ada deleted',
+    'Ada archived',
+    'Ada renamed',
+    'Ada added',
   ]);
+  for (const text of texts) expect(text).not.toMatch(/Watched|Backlog/);
 
   // Settings has one's own activity, on the boards one can still see.
   await page.goto('/account?section=activity');
@@ -912,7 +908,9 @@ test('a card is cloned below itself, and moved to a list of another board of the
   };
   expect(there.cards).toHaveLength(1);
   expect(there.cards[0]?.comments).toBe(1);
-  expect(there.labels.map((l) => l.name)).toEqual(['Travels']);
+  // Its label was made on the other board for it, sealed for that board (task 20.4): the server holds no name.
+  expect(there.labels).toHaveLength(1);
+  expect(there.labels[0]?.name).toMatch(new RegExp(`^b1\\.1\\.board\\.${second}\\.label\\.`));
   expect(there.cards[0]?.labels).toHaveLength(1);
 
   // The door refuses a list that is not the other board's.
@@ -944,11 +942,9 @@ test('a board is searched as you type: accents and case do not decide, a line sa
   for (const title of ['Écrire la spec', 'Pay the invoice', 'Fix login'])
     await addCard(page, 'Backlog', title);
   const search = page.getByLabel('Search cards');
-  expect(await cardsOf(page, 'Backlog')).toEqual([
-    'Fix login',
-    'Pay the invoice',
-    'Écrire la spec',
-  ]);
+  await expect
+    .poll(() => cardsOf(page, 'Backlog'))
+    .toEqual(['Fix login', 'Pay the invoice', 'Écrire la spec']);
 
   // "é" finds "É" and "e"; the others are hidden, and a line says how many.
   await search.fill('ecrire');
@@ -967,7 +963,7 @@ test('a board is searched as you type: accents and case do not decide, a line sa
     await page.keyboard.press(key);
     await page.waitForTimeout(300);
   }
-  expect(await cardsOf(page, 'Backlog')).toEqual(['Pay the invoice', 'Écrire la spec']);
+  await expect.poll(() => cardsOf(page, 'Backlog')).toEqual(['Pay the invoice', 'Écrire la spec']);
 
   // Esc clears it, and every card is back in its place.
   await search.focus();
@@ -1005,14 +1001,23 @@ test('a board is published from its Share dialog, readable signed out with the w
   await expect(card.getByText('A private remark')).toBeVisible();
   await card.getByRole('button', { name: 'Close' }).click();
 
+  // Sealed in the browser (task 20.5): the server holds none of its words, though the board shows them.
+  const boardId = /\/b\/([0-9a-f-]{36})/.exec(page.url())?.[1] ?? '';
+  const stored = await (await page.request.get(`/api/boards/${boardId}`)).text();
+  for (const word of ['Public plans', 'Ship the thing', 'carefully', 'A private remark', 'Backlog'])
+    expect(stored, word).not.toContain(word);
+  expect(stored).toMatch(/"b1\.1\.board\./);
+
   // Published from the Share dialog.
   await page.getByRole('button', { name: /Share board/ }).click();
   const share = page.getByRole('dialog', { name: 'Share board' });
   await share.getByRole('button', { name: 'Publish board' }).click();
   const address = share.getByLabel('Public address');
-  await expect(address).toHaveValue(/\/p\/[A-Za-z0-9_-]{43}$/);
+  // A sealed board's address carries its key after `#`, which no browser sends to the server (RFC 0001 §5).
+  await expect(address).toHaveValue(/\/p\/[A-Za-z0-9_-]{43}#[A-Za-z0-9_-]{43}$/);
   const url = await address.inputValue();
   const path = new URL(url).pathname;
+  const fragment = new URL(url).hash;
   await share.getByRole('button', { name: 'Close' }).click();
 
   // Read signed out: a request with no cookies at all.
@@ -1024,17 +1029,23 @@ test('a board is published from its Share dialog, readable signed out with the w
   const policy = open.headers()['content-security-policy'] ?? '';
   expect(policy).toMatch(/script-src[^;]*'nonce-/);
   expect(policy).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+  // What the server sends holds none of the work: it is opened in the visitor's browser with the key in the address.
   const html = await open.text();
-  expect(html).toContain('Public plans');
-  expect(html).toContain('Ship the thing');
-  for (const never of ['Ada', 'owner@example.com', 'A private remark', 'Assigned', 'commented'])
+  for (const never of [
+    'Public plans',
+    'Ship the thing',
+    'Do it',
+    'Ada',
+    'owner@example.com',
+    'A private remark',
+    'Assigned',
+    'commented',
+  ])
     expect(html, never).not.toContain(never);
-  // The card's own page: its description as text.
-  const cardId = /href="\?card=([0-9a-f-]{36})"/.exec(html)?.[1] ?? '';
+  const cardId = /\?card=([0-9a-f-]{36})/.exec(html)?.[1] ?? '';
+  expect(cardId).not.toBe('');
   const detail = await (await stranger.get(`${path}?card=${cardId}`)).text();
-  expect(detail).toContain('Do it');
-  expect(detail).toContain('&lt;b&gt;carefully&lt;/b&gt;');
-  expect(detail).not.toContain('A private remark');
+  expect(detail).not.toContain('Do it');
   // A card not on it, an address that never was and one of the wrong shape are one answer: not here, and for no search engine. The page is streamed
   // (the app's loading screen), so Next answers it as a 200 with `noindex` rather than a 404.
   for (const nothing of [
@@ -1055,10 +1066,17 @@ test('a board is published from its Share dialog, readable signed out with the w
     .browser()
     ?.newContext({ baseURL: baseURL ?? 'http://localhost' });
   const tab = await anonymous?.newPage();
-  await tab?.goto(path);
-  await expect(
-    tab?.getByRole('heading', { name: 'Public plans' }) ?? page.locator('nothing'),
-  ).toBeVisible();
+  if (!tab) throw new Error('no tab');
+  await tab.goto(`${path}${fragment}`);
+  await expect(tab.getByRole('heading', { name: 'Public plans' })).toBeVisible();
+  // The card's own page, opened from the board: its description as text, never as markup.
+  await tab.getByRole('link', { name: 'Ship the thing' }).click();
+  await expect(tab.getByText('<b>carefully</b>')).toBeVisible();
+  await expect(tab.getByText('A private remark')).toHaveCount(0);
+  // Without the key, nothing of the work: it says what is missing.
+  await tab.goto(path);
+  await expect(tab.getByText(/does not have its key/)).toBeVisible();
+  await expect(tab.getByText('Public plans')).toHaveCount(0);
   await anonymous?.close();
 
   // Listed in Settings > Data.
@@ -1098,12 +1116,12 @@ test('a board is published from its Share dialog, readable signed out with the w
     .getByRole('dialog', { name: 'Share board' })
     .getByRole('button', { name: 'Close' })
     .click();
-  const board = new URL(page.url()).pathname.split('/')[2] ?? '';
-  const gone = await page.request.post('/api/ops', {
-    headers: { origin: new URL(page.url()).origin },
-    data: { opId: crypto.randomUUID(), op: 'board.delete', id: board, name: 'Public plans' },
-  });
-  expect(((await gone.json()) as { status: string }).status).toBe('applied');
+  // Deleted by typing its name, which is sealed: the page compares it.
+  await openFromMenu(page, 'Delete board');
+  const deleting = page.getByRole('dialog', { name: 'Delete board' });
+  await deleting.getByLabel('Type the name to confirm').fill('Public plans');
+  await deleting.getByRole('button', { name: 'Delete this board' }).click();
+  await expect(page).toHaveURL(/\/w\/[0-9a-f-]{36}$/);
   const after = await playwright.request.newContext({ baseURL: baseURL ?? 'http://localhost' });
   expect(await (await after.get(new URL(again).pathname)).text()).toContain('That is not here');
   await after.dispose();

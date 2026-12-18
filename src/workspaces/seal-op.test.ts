@@ -72,6 +72,37 @@ describe('an operation sealed before it is sent', () => {
     });
   });
 
+  it('seals a new board’s name and its first list’s for the board it makes, with no board named by the screen', async () => {
+    const made = crypto.randomUUID();
+    const backlog = crypto.randomUUID();
+    rings.set(`board:${made}`, newKeyring());
+    const sealed = await sealOp(
+      {
+        op: 'board.create',
+        id: made,
+        workspaceId: workspace,
+        name: 'Roadmap',
+        color: '#2563eb',
+        key: { epoch: 1, record: 'r' },
+        backlogId: backlog,
+        backlogName: 'Backlog',
+      },
+      {},
+      ringOf,
+    );
+    expect(readSealed(sealed.name)?.target).toMatchObject({ scopeId: made, table: 'board' });
+    expect(readSealed(sealed.backlogName ?? '')?.target).toEqual({
+      scope: 'board',
+      scopeId: made,
+      table: 'board_list',
+      row: backlog,
+      column: 'name',
+    });
+    expect(await openContent(ringOf('board', made) as Keyring, sealed.backlogName ?? '')).toBe(
+      'Backlog',
+    );
+  });
+
   it('sends text as it is to a board whose key this browser does not hold, and an operation with no content untouched', async () => {
     const elsewhere = crypto.randomUUID();
     const op: Op = { op: 'card.rename', id: card, title: 'Plain' };
