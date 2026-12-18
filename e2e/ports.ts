@@ -20,6 +20,8 @@ export const PORTS = {
   /** The instance that takes only Sovereign, and the one that takes both ways (`e2e/sovereign.spec.ts`). */
   sovereign: 3995 + offset,
   both: 3994 + offset,
+  /** The instance where two people of its own share a workspace (`e2e/sharing.spec.ts`): standalone, with sign-up open. */
+  sharing: 3993 + offset,
   /** The fake Sovereign: the OIDC provider, and the control port a test says who signs in next on. */
   coreAuth: 3190 + offset,
   coreControl: 3191 + offset,

@@ -206,7 +206,9 @@ first (`nextEpoch`, `key.rotate`), and then hands it on in the same pass. `key.r
 holds and only while a former holder has its key, conditionally, so two holders at once make it once and the second is handed it; it deletes every
 record, grant and link of someone who no longer reads the container, and every grant and link left under the old epoch. Rows keep their epoch, and a
 write under an older one is refused as stale until the writer's Tusk is handed the new one. In the role matrix; tested on the statements and, with real
-keys, a removal end to end. **Left out:** the removing dialog does not yet say that what the removed person already read stays theirs (RFC §3.3); and a
+keys, a removal end to end. **Since done (2026-12-18):** taking someone off a board or out of a workspace asks first, saying that what they already saw
+or exported stays theirs and nothing added from then on reaches them (`ShareDialog.tsx`, `WorkspaceSettings.tsx`), tested in `e2e/sharing.spec.ts`
+on an instance of its own where two people sign up and share a sealed workspace, its keys handed on through Tusk's vault. **Left out:** a
 board's writes between the removal and the next pass of a holder are sealed under the old epoch.
 
 **A card carried between boards, done as:** a card moved to or from a sealed board, or copied on one, **keeps its content in the form it had until an
@@ -385,6 +387,6 @@ content in this release.
     asked whether to trust it.
   - **An editor sealing a carried card anew could put other text in it** (20.4): the server cannot compare what it cannot read.
   - **Someone removed keeps what they already read**, and until a reader still on the board has Tusk open, writes go under the old key (20.4 slice (d));
-    the removal dialog does not say so yet.
+    the removal dialog says the first (since 2026-12-18).
   - **A published address is the key:** whoever has the link reads the board, and a browser's history keeps it. Unpublishing takes the address away.
   - **Names and addresses** are in the auth store as written (20.7, not now: amendment 4).

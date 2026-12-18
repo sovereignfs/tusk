@@ -38,6 +38,7 @@ const SECURITY_PORT = PORTS.security;
  */
 const SOVEREIGN_PORT = PORTS.sovereign;
 const BOTH_PORT = PORTS.both;
+const SHARING_PORT = PORTS.sharing;
 const CORE = {
   TUSK_CORE_URL: `http://localhost:${PORTS.coreAuth}`,
   TUSK_CORE_CLIENT_ID: 'tusk-e2e-client',
@@ -178,6 +179,22 @@ export default defineConfig({
         TUSK_AUTH_SECRET: SECRET,
         TUSK_AUTH_SIGNUP: 'open',
         ...CORE,
+      } as Record<string, string>,
+    },
+    {
+      // Standalone with sign-up open: two people of its own share a workspace, and keys are handed on through Tusk's vault (RFC 0001 amendment 2).
+      command: `node scripts/serve-standalone.mjs ${SHARING_PORT}`,
+      url: `http://localhost:${SHARING_PORT}/api/health`,
+      timeout: 90_000,
+      reuseExistingServer: false,
+      env: {
+        ...BLANK,
+        TUSK_DB_DIALECT: 'sqlite',
+        TUSK_SQLITE_URL: `file:${own('sharing')}`,
+        TUSK_URL: `http://localhost:${SHARING_PORT}`,
+        TUSK_AUTH_LOCAL: 'true',
+        TUSK_AUTH_SECRET: SECRET,
+        TUSK_AUTH_SIGNUP: 'open',
       } as Record<string, string>,
     },
   ],

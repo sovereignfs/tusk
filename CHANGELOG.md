@@ -33,6 +33,8 @@ backup connection (make them again), and an archived board comes back open.
   each person, sealed, to ask Sovereign for the keys that needs.
 - **Cards moved or copied between encrypted boards** are re-encrypted for where they land, in the background, by the mover's Tusk or, if that is
   interrupted, by the next editor who opens the board. A move to or from an encrypted board keeps the card's labels by name and colour, as before.
+- **Removing someone from a board or a workspace asks first**, and says that what they already saw stays with them and nothing added from then on
+  reaches them.
 - **A new key when someone stops reading** a sealed workspace or board (removed, left, a board made private): the next time anyone who still reads it
   has Tusk open, it makes a new key and hands it only to those who still read. What they read before stays theirs.
 - **New workspaces and boards are end-to-end encrypted:** only the people on them can read them, and the server keeps what they say as ciphertext. What
