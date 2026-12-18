@@ -213,6 +213,11 @@ jobs:
       # answers its health check on the right dialect (task 1.5). It runs before the tests because they empty and refill the stores.
       - run: pnpm build
       - name: A fresh instance boots
+        # With no core set, Tusk is standalone and signs people in with its own accounts (RFC 0001 §1), which need the address people use and a
+        # secret: the documented variables an operator sets. The secret belongs to this job alone.
+        env:
+          TUSK_URL: http://localhost:3999
+          TUSK_AUTH_SECRET: ci-boot-check-secret-for-this-job-only-0123456789abcdef
         run: pnpm boot-check
 
       # What only a browser can show (task 1.9), on this leg's database, **before the unit tests**, which put accounts of their own in the same database (and the

@@ -393,3 +393,7 @@ content in this release.
     the removal dialog says the first (since 2026-12-18).
   - **A published address is the key:** whoever has the link reads the board, and a browser's history keeps it. Unpublishing takes the address away.
   - **Names and addresses** are in the auth store as written (20.7, not now: amendment 4).
+- **The image and a fresh instance** (2026-12-18): `pnpm boot-check` boots a fresh built instance healthy on a file, sqld and PostgreSQL, and
+  `scripts/deploy-check.sh` brings the image up in every setup of `deploy/` from nothing (sqld, file, PostgreSQL, `docker run`, hosted by Sovereign, and
+  a wrong setting refused): all ok. **CI's boot step was broken by 20.1:** an instance with no core is standalone, whose accounts need `TUSK_URL` and
+  `TUSK_AUTH_SECRET`, and the step set neither (before 20.1 local sign-in was off unless asked for, so it needed none). `ci.yml` gives the step both.
