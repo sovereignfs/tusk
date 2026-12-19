@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { EMAIL, PASSWORD, deskReady, ensureAccount, trySignIn } from './helpers';
 
 /**
@@ -132,10 +132,13 @@ test('empty runs are folded and open when tapped, and scrolling to either end ad
 
   // Scrolling to the end adds days below.
   const scroller = page.locator('div[aria-label="Planner"]');
-  // The ends of the feed, as they read: a day, or the label of a folded run.
+  // The ends of the feed: a day by its full date, which is its label, or a folded run by the dates it reads. Not a day by what it reads: a card that repeats
+  // monthly makes two days 28 days apart (a chunk) read the same, as Wed Feb 10 and Wed Mar 10, 2027 do.
   const rows = page.locator('div[aria-label="Planner"] > div > ol > li');
-  const last = async () => (await rows.last().textContent()) ?? '';
-  const first = async () => (await rows.first().textContent()) ?? '';
+  const end = async (row: Locator) =>
+    (await row.getAttribute('aria-label')) ?? (await row.textContent()) ?? '';
+  const last = () => end(rows.last());
+  const first = () => end(rows.first());
   const lastBefore = await last();
   await scroller.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
   await expect.poll(last).not.toBe(lastBefore);
