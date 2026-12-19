@@ -5,7 +5,8 @@ import { dbAll } from '../db/exec';
 import { boardsVisibleTo } from './can';
 import { type Details, describe } from './describe';
 import { ACTIVITY_KINDS, ACTIVITY_PAGE, type ActivityKind, type ActivityPage } from './format';
-import { openText } from './content';
+import { hasSealed } from '../cipher/sealed-form';
+
 import { tablesOf } from './tables';
 
 /**
@@ -52,7 +53,7 @@ async function page(
         ORDER BY a.created_at DESC, a.id DESC LIMIT ${ACTIVITY_PAGE + 1}`,
   );
   const shown = rows.slice(0, ACTIVITY_PAGE);
-  const details = shown.map((row) => parse(openText('activity', row.id, 'details', row.details)));
+  const details = shown.map((row) => parse(row.details));
   const ids = [
     ...shown.map((row) => row.actorId),
     ...details.flatMap((each) => (each.person ? [each.person] : [])),
@@ -67,8 +68,15 @@ async function page(
         kind: row.kind as ActivityKind,
         actorName: name(row.actorId),
         text: describe(row.kind as ActivityKind, name(row.actorId), details[index] ?? {}, name),
+        // Sealed names are said in words in the browser, which can open them (task 20.4).
+        ...(hasSealed(details[index])
+          ? {
+              details: details[index] as Details,
+              ...(details[index]?.person ? { personName: name(details[index].person) } : {}),
+            }
+          : {}),
         boardId: row.boardId,
-        ...(withBoard ? { boardName: openText('board', row.boardId, 'name', row.boardName) } : {}),
+        ...(withBoard ? { boardName: row.boardName } : {}),
         cardId: row.cardId,
         createdAt: Number(row.createdAt),
       })),

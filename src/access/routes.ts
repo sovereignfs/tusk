@@ -30,9 +30,15 @@ export const ROUTES: RouteRule[] = [
   { route: '/reset-password', page: { kind: 'public' } },
   // The page the service worker keeps (DESIGN.md §17.9): the same for everyone, with nothing of an account in it. Who is signed in is read on the device.
   { route: '/shell', page: { kind: 'public' } },
+  // A published board: anyone with its address (DESIGN.md §14.6).
+  { route: '/p/[token]', page: { kind: 'public' } },
   // The app, for someone signed in: the layout around it (`app/(app)/layout.tsx`) finds who, and each page asks for itself as well.
   // Settings (DESIGN.md §19): a page of its own, and a dialog over another page by an intercepting route at the same address.
   { route: '/account', page: { kind: 'account' } },
+  // The app key (RFC 0001 §3.1): the recovery kit, shown once after the keys are made in standalone mode, and the address core's key release comes
+  // back to in suite mode (`encryption.return` in the manifest). Each finds the session itself, outside the signed-in layout.
+  { route: '/keys/kit', page: { kind: 'account' } },
+  { route: '/keys/return', page: { kind: 'account' } },
   { route: '/desk', page: { kind: 'account' } },
   { route: '/w/[id]', page: { kind: 'account' } },
   // Home, the workspaces: the front address `/` shows it to someone signed in (the proxy rewrites it), and `/home` itself is sent back to `/`.
@@ -53,6 +59,7 @@ export const ROUTES: RouteRule[] = [
   { route: '/api/workspaces/[id]/boards', methods: { GET: { kind: 'account' } } },
   { route: '/api/cards/[id]/comments', methods: { GET: { kind: 'account' } } },
   { route: '/api/cards/[id]', methods: { GET: { kind: 'account' } } },
+  { route: '/api/cards/[id]/carried', methods: { GET: { kind: 'account' } } },
   { route: '/api/boards', methods: { GET: { kind: 'account' } } },
   { route: '/api/settings', methods: { GET: { kind: 'account' }, PATCH: { kind: 'account' } } },
   // A device turns Web Push on or off for the signed-in account (DESIGN.md §25.2).
@@ -76,11 +83,9 @@ export const ROUTES: RouteRule[] = [
   { route: '/api/backup/run', methods: { POST: { kind: 'account' } } },
   // The person knows what stays readable after their Desk got a key (DESIGN.md §21.3).
   { route: '/api/backup/confirm-key', methods: { POST: { kind: 'account' } } },
-  // Whether the Desk has a key of its own, setting one up, and skipping the offer (DESIGN.md §9.1): the account is the session's and only a public key is held.
+  // How the Desk is stored, and keeping its Desk key (RFC 0001 §3.2): the account is the session's, and the key is held wrapped under the app key.
   { route: '/api/encryption', methods: { GET: { kind: 'account' } } },
-  { route: '/api/encryption/setup', methods: { POST: { kind: 'account' } } },
-  { route: '/api/encryption/skip', methods: { POST: { kind: 'account' } } },
-  // Moving a Desk with things in it to a key of its own (DESIGN.md §9.3).
+  // Moving a plain Desk, and a Desk of the old kind, to the Desk key (RFC 0001 §7.1, §7.2).
   { route: '/api/encryption/begin', methods: { POST: { kind: 'account' } } },
   { route: '/api/encryption/finish', methods: { POST: { kind: 'account' } } },
   // Deleting the account (DESIGN.md §22): what it would do, and doing it with the password; the account is the session's.
@@ -88,6 +93,19 @@ export const ROUTES: RouteRule[] = [
     route: '/api/account/delete',
     methods: { GET: { kind: 'account' }, POST: { kind: 'account' } },
   },
+  // Where signing out of this session goes once the device has let go: core's sign-out for a session that came from core (auth.md §8), or
+  // none. It reads only the session's own sign-in through core.
+  { route: '/api/account/sign-out', methods: { GET: { kind: 'account' } } },
+  // The salt of the sign-in value and whether a password stored before the package can still move (auth.md §4, §8.1): no secret, the
+  // same for everyone. Absent, with a 404, without accounts of Tusk's own.
+  { route: '/api/sign-in-salt', methods: { GET: { kind: 'public' } } },
+  // The signed-in account's own wrapped keys in Tusk's vault (RFC 0001 §3.1), read and changed; the account is the session's, never the request's.
+  // Absent, with a 404, in suite mode, where the keys are core's.
+  { route: '/api/keys/content', methods: { GET: { kind: 'account' } } },
+  { route: '/api/keys/links/[token]', methods: { GET: { kind: 'account' } } },
+  { route: '/api/keys/me', methods: { GET: { kind: 'account' } } },
+  { route: '/api/keys/people/[accountId]', methods: { GET: { kind: 'account' } } },
+  { route: '/api/keys/vault', methods: { GET: { kind: 'account' }, POST: { kind: 'account' } } },
   { route: '/api/inbox', methods: { GET: { kind: 'account' } } },
   // What a person is told (DESIGN.md §16, task 8.7): the notices, how many are unread, and reading and dismissing them, all the session's own.
   { route: '/api/notifications', methods: { GET: { kind: 'account' } } },
@@ -108,7 +126,7 @@ export const ROUTES: RouteRule[] = [
   // The server's part of an import (DESIGN.md §20.2): into a workspace the person is in, or as workspaces of their own; one transaction, checked again here.
   { route: '/api/import', methods: { POST: { kind: 'account' } } },
   // A published board (DESIGN.md §14.6): anyone with the address. It changes nothing, shows the work and no people, and is limited per address.
-  { route: '/p/[token]', methods: { GET: { kind: 'public' } } },
+
   { route: '/api/boards/[id]/destinations', methods: { GET: { kind: 'account' } } },
   { route: '/api/boards/[id]/people', methods: { GET: { kind: 'account' } } },
   { route: '/api/boards/[id]/archived', methods: { GET: { kind: 'account' } } },
@@ -143,7 +161,16 @@ export const ROUTES: RouteRule[] = [
       POST: { kind: 'public', because: 'a token signed by Sovereign, checked against its keys' },
     },
   },
-  // better-auth's own: it checks `Origin` and the session cookie itself, and rate-limits sign-in (src/auth/auth.ts). Absent, with a 404, when sign-in is off.
+  // Core asks for a person's part of their export (`signIn.export`): a signed token, checked by the SDK, a replay refused.
+  {
+    route: '/api/sovereign/export',
+    methods: {
+      POST: { kind: 'public', because: 'a token signed by Sovereign, checked against its keys' },
+    },
+  },
+  // better-auth on `@sovereignfs/auth`: it checks `Origin` and the session cookie itself, and rate-limits sign-in (src/auth/auth.ts). It holds
+  // signing in through core (/sign-in/sovereign, /callback/sovereign) and the move of a password stored before the package (/sv/move-password,
+  // which opens no session). Absent, with a 404, when sign-in is off.
   {
     route: '/api/auth/[...all]',
     methods: {

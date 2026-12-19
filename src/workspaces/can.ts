@@ -56,3 +56,35 @@ export function boardsOwnedBy(database: Database, accountId: string): SQL {
     WHERE m.account_id = ${accountId} AND m.role = 'owner' AND b.archived_at IS NULL
   )`;
 }
+
+/**
+ * **Who can read each workspace and board**, as `(scope, scope_id, account_id)` rows (RFC 0001 §3.3): a workspace's members; a board's members, every member
+ * of its workspace when it is public, and its workspace's owners. What the keys follow (who holds one, who is waiting for one, who must lose one), the same
+ * rule as `workspacesOf` and `boardsVisibleTo` read from the other side.
+ */
+export function readers(tx: Database): SQL {
+  const { workspaceMember, boardMember, board } = tablesOf(tx);
+  return sql`(
+    SELECT 'workspace' AS scope, workspace_id AS scope_id, account_id FROM ${workspaceMember}
+    UNION SELECT 'board', board_id, account_id FROM ${boardMember}
+    UNION SELECT 'board', b.id, wm.account_id FROM ${board} b JOIN ${workspaceMember} wm ON wm.workspace_id = b.workspace_id
+          WHERE b.visibility = 'public' OR wm.role = 'owner'
+  )`;
+}
+
+/**
+ * Whether a container's key is with someone who **can no longer read it** (task 20.4 slice (d)): a record kept, a grant or a link waiting, for an account that
+ * is not among its readers. Such a container needs a new epoch, made by a holder who still reads (`key.rotate`), which takes those away. `scopeId` is a value
+ * or a column of the statement it is put in.
+ */
+export function heldByFormer(
+  tx: Database,
+  scope: 'workspace' | 'board',
+  scopeId: SQL | string,
+): SQL {
+  const { contentKey, contentGrant, contentLink } = tablesOf(tx);
+  const former = (table: typeof contentKey | typeof contentGrant | typeof contentLink) =>
+    sql`EXISTS (SELECT 1 FROM ${table} h WHERE h.scope = ${scope} AND h.scope_id = ${scopeId}
+          AND NOT EXISTS (SELECT 1 FROM ${readers(tx)} r WHERE r.scope = ${scope} AND r.scope_id = ${scopeId} AND r.account_id = h.account_id))`;
+  return sql`(${former(contentKey)} OR ${former(contentGrant)} OR ${former(contentLink)})`;
+}

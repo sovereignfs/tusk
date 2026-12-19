@@ -13,7 +13,6 @@ import {
   type NotificationsPage,
 } from './format';
 import { tablesOf } from './tables';
-import { openText } from './content';
 
 /**
  * What a person is told (DESIGN.md §16, tasks 8.1 and 8.7). **Every statement names the account, and holds a notice to what the person can still see and has not
@@ -175,7 +174,7 @@ export async function noticesOf(
       workspaceId: row.workspaceId,
       boardId: row.boardId,
       cardId: row.cardId,
-      subject: subjectOf(openText('notice', row.id, 'details', row.details)),
+      subject: subjectOf(row.details),
       createdAt: Number(row.createdAt),
       read: row.readAt !== null || Number(row.createdAt) <= seen,
     }));

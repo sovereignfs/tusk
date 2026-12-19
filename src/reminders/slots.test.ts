@@ -7,12 +7,12 @@ import { dbAll } from '../db/exec';
 import { runMigrations } from '../db/migrate';
 import { testTarget } from '../db/test-support';
 import { RateLimiter } from '../limits/rate';
-import { setUpPersonalKey } from '../encryption/state';
+import { sealFromStart, testKeys } from '../cipher/test-keys';
 import { saveSettings } from '../settings/account-settings';
 import type { Channel, Outgoing } from '../notifications/channels';
 import { deliverNotices, noticeText } from '../notifications/deliver';
 import { tick } from '../notifications/job';
-import { openText } from '../workspaces/content';
+
 import { putSlots } from './endpoint';
 import { claimSlot, dueSlots, forgetSlots, parseSlots, pruneSlots, replaceSlots } from './slots';
 
@@ -23,7 +23,6 @@ import { claimSlot, dueSlots, forgetSlots, parseSlots, pruneSlots, replaceSlots 
 const { leg } = testTarget();
 const MINUTE = 60_000;
 const NOW = Date.parse('2026-11-08T09:00:00Z');
-const RECIPIENT = `age1${'q'.repeat(58)}`;
 let t: TwoAccounts;
 let database: Database;
 beforeAll(async () => {
@@ -82,14 +81,14 @@ describe(`a slot's life (${leg})`, () => {
     const who = crypto.randomUUID();
     expect(await replaceSlots(database, who, [NOW + MINUTE])).toBe('not_personal');
     expect(await rowsOf(who)).toEqual([]);
-    expect((await setUpPersonalKey(database, who, RECIPIENT, 1)).ok).toBe(true);
+    await sealFromStart(database, who, await testKeys(who));
     expect(await replaceSlots(database, who, [NOW + MINUTE])).toBe('replaced');
     expect(await rowsOf(who)).toEqual([{ at: NOW + MINUTE, claimedAt: null }]);
   });
 
   it('is replaced as a set, and one already claimed stays claimed and is not armed again', async () => {
     const who = crypto.randomUUID();
-    await setUpPersonalKey(database, who, RECIPIENT, 1);
+    await sealFromStart(database, who, await testKeys(who));
     await replaceSlots(database, who, [NOW + MINUTE, NOW + 2 * MINUTE]);
     await dbAll(
       database,
@@ -104,7 +103,7 @@ describe(`a slot's life (${leg})`, () => {
 
   it('is claimed by one process only, and only while it is not late', async () => {
     const who = crypto.randomUUID();
-    await setUpPersonalKey(database, who, RECIPIENT, 1);
+    await sealFromStart(database, who, await testKeys(who));
     await saveSettings(database, who, { remindersOn: true }, 1);
     await replaceSlots(database, who, [NOW - 10 * MINUTE, NOW + 10 * MINUTE]);
     const due = (await dueSlots(database, NOW, 10)).filter((slot) => slot.accountId === who);
@@ -127,7 +126,7 @@ describe(`a slot's life (${leg})`, () => {
 
   it('is pruned a day on, and goes with the person', async () => {
     const who = crypto.randomUUID();
-    await setUpPersonalKey(database, who, RECIPIENT, 1);
+    await sealFromStart(database, who, await testKeys(who));
     await replaceSlots(database, who, [NOW + MINUTE]);
     await pruneSlots(database, NOW + 2 * 24 * 60 * MINUTE);
     expect(await rowsOf(who)).toEqual([]);
@@ -139,7 +138,7 @@ describe(`a slot's life (${leg})`, () => {
 describe(`the job makes a notice that says nothing of a card (${leg})`, () => {
   it('writes one notice for a slot that has come: "cards due", with no subject, once', async () => {
     const who = crypto.randomUUID();
-    await setUpPersonalKey(database, who, RECIPIENT, 1);
+    await sealFromStart(database, who, await testKeys(who));
     await saveSettings(database, who, { remindersOn: true, timeZone: 'UTC' }, 1);
     await replaceSlots(database, who, [NOW - 5 * MINUTE]);
     const first = await tick(database, NOW);
@@ -157,7 +156,7 @@ describe(`the job makes a notice that says nothing of a card (${leg})`, () => {
     expect(notices[0]?.kind).toBe('reminder');
     expect(notices[0]?.cardId).toBeNull();
     const [notice] = notices as [(typeof notices)[number]];
-    expect(JSON.parse(openText('notice', notice.id, 'details', notice.details))).toEqual({
+    expect(JSON.parse(notice.details)).toEqual({
       title: '',
     });
     // Outside the app it says only that cards are due, and asks a device to look for itself: Push is told to wake, and no other channel is given a title.
@@ -197,7 +196,7 @@ describe('who may call the route', () => {
     accountRoute(({ request, accountId }) => putSlots(request, accountId, deps()), t.deps);
 
   it('refuses no session (401) and another site (403), and writes nothing', async () => {
-    await setUpPersonalKey(database, t.ada.id, RECIPIENT, 1);
+    await sealFromStart(database, t.ada.id, await testKeys(t.ada.id));
     const put = route();
     const body = { slots: [NOW + MINUTE] };
     expect(

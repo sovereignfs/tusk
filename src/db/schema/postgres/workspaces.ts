@@ -7,6 +7,7 @@ import { counter, epochMs, hhmm, id, isoDate, position, ref } from './columns';
 export const workspace = app.table('workspace', {
   id: id('id'),
   name: text('name').notNull(),
+  keyEpoch: counter('key_epoch'),
   createdBy: ref('created_by').notNull(),
   createdAt: epochMs('created_at').notNull(),
   updatedAt: epochMs('updated_at').notNull(),
@@ -43,6 +44,7 @@ export const board = app.table(
     archivedAt: epochMs('archived_at'),
     /** Moved on by every operation on the board, so that an open board can tell it has changed (§14.7). */
     version: counter('version').notNull().default(1),
+    keyEpoch: counter('key_epoch'),
     createdBy: ref('created_by').notNull(),
     createdAt: epochMs('created_at').notNull(),
     updatedAt: epochMs('updated_at').notNull(),
@@ -96,6 +98,11 @@ export const card = app.table(
     position: position('position').notNull(),
     /** When it was archived, or null (§15.8). */
     archivedAt: epochMs('archived_at'),
+    /**
+     * When it was moved or copied to or within a sealed board and some of its content is still sealed for where it was (task 20.4): the browser of
+     * an editor seals it anew (`card.reseal`), and this is cleared once nothing is left. Null otherwise.
+     */
+    carriedAt: epochMs('carried_at'),
     createdBy: ref('created_by').notNull(),
     createdAt: epochMs('created_at').notNull(),
     updatedAt: epochMs('updated_at').notNull(),
@@ -190,6 +197,23 @@ export const activity = app.table(
   ],
 );
 
+export const contentKey = app.table(
+  'content_key',
+  {
+    scope: text('scope').notNull(),
+    scopeId: ref('scope_id').notNull(),
+    accountId: ref('account_id').notNull(),
+    epoch: counter('epoch').notNull(),
+    record: text('record').notNull(),
+    createdAt: epochMs('created_at').notNull(),
+    updatedAt: epochMs('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.scope, table.scopeId, table.accountId] }),
+    index('content_key_account_idx').on(table.accountId),
+  ],
+);
+
 export const publication = app.table(
   'publication',
   {
@@ -198,6 +222,13 @@ export const publication = app.table(
     token: text('token').notNull(),
     createdBy: ref('created_by').notNull(),
     createdAt: epochMs('created_at').notNull(),
+    /**
+     * A sealed board's keyring, wrapped under the link's secret, which is after `#` in the address and never reaches the server (RFC 0001 §5, task 20.5);
+     * `null` for a board that is not sealed.
+     */
+    keyring: text('keyring'),
+    /** The link's secret, sealed under the board's key, so that whoever reads the board can make the address again and give a new epoch to the keyring. */
+    secret: text('secret'),
   },
   (table) => [uniqueIndex('publication_token_idx').on(table.token)],
 );
@@ -222,4 +253,52 @@ export const notice = app.table(
     dismissedAt: epochMs('dismissed_at'),
   },
   (table) => [index('notice_account_idx').on(table.accountId, table.createdAt)],
+);
+
+/**
+ * **A key waiting for a person, sealed to them through core** (RFC 0001 §3.4, task 20.4 slice (c)): in suite mode, a holder's browser seals a container's
+ * keyring to someone who can read it and holds no record yet, with the SDK's `share`, and the server keeps it here until that person's browser opens it and
+ * keeps its own record (`content_key`). One per person and container; `epoch` is the latest the keyring holds. Opaque to the server.
+ */
+export const contentGrant = app.table(
+  'content_grant',
+  {
+    scope: text('scope').notNull(),
+    scopeId: ref('scope_id').notNull(),
+    accountId: ref('account_id').notNull(),
+    fromAccountId: ref('from_account_id').notNull(),
+    epoch: counter('epoch').notNull(),
+    record: text('record').notNull(),
+    createdAt: epochMs('created_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.scope, table.scopeId, table.accountId] }),
+    index('content_grant_account_idx').on(table.accountId),
+    index('content_grant_from_idx').on(table.fromAccountId),
+  ],
+);
+
+/**
+ * **A key in a link, for one person** (RFC 0001 §3.4, task 20.4 slice (c)): standalone, with no core to seal to someone, a container's keyring is wrapped
+ * under a secret that only the link's fragment carries, which no browser sends; the server keeps the wrapped keyring by the hash of the link's token, for the
+ * one account it was made for, until it is used, revoked, or seven days have passed.
+ */
+export const contentLink = app.table(
+  'content_link',
+  {
+    tokenHash: text('token_hash').primaryKey(),
+    scope: text('scope').notNull(),
+    scopeId: ref('scope_id').notNull(),
+    accountId: ref('account_id').notNull(),
+    createdBy: ref('created_by').notNull(),
+    epoch: counter('epoch').notNull(),
+    record: text('record').notNull(),
+    expiresAt: epochMs('expires_at').notNull(),
+    createdAt: epochMs('created_at').notNull(),
+  },
+  (table) => [
+    index('content_link_account_idx').on(table.accountId),
+    index('content_link_created_by_idx').on(table.createdBy),
+    index('content_link_scope_idx').on(table.scopeId),
+  ],
 );

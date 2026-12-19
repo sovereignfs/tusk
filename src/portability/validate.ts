@@ -5,6 +5,9 @@ import { parseRule } from '../recurrence';
 import { convertTasksPlugin, isPluginFile } from './plugin';
 import { FIELD_NAMES, LIMITS } from '../sync/format';
 import { WORKSPACE_LIMITS } from '../workspaces/format';
+import { sealedLimit } from '../workspaces/validate';
+import { isSealedContent } from '../cipher/sealed-form';
+import { KEY_RECORD } from '../workspaces/keys';
 import {
   type BoardPart,
   type DeskPart,
@@ -87,13 +90,45 @@ const trimmed =
 const title = trimmed(1, LIMITS.titleChars);
 const name = trimmed(1, WORKSPACE_LIMITS.nameChars);
 
+/**
+ * **A workspace's or a board's text may be sealed** (task 20.5): an import made in the browser for a person whose new workspaces and boards are sealed
+ * carries them sealed for their new rows, up to what text of the field's length seals to. Whether each belongs where it is, and whether sealed text is
+ * taken at all, is the import's to decide (`src/workspaces/import.ts`); a file in a person's hands has none.
+ */
+const orSealed =
+  (chars: number, plain: Parser<string>): Parser<string> =>
+  (v) =>
+    typeof v === 'string' && isSealedContent(v)
+      ? v.length <= sealedLimit(chars)
+        ? { ok: true, value: v }
+        : { ok: false, reason: 'too long' }
+      : plain(v);
+const sealedOr = {
+  name: orSealed(WORKSPACE_LIMITS.nameChars, name),
+  title: orSealed(LIMITS.titleChars, title),
+  label: orSealed(WORKSPACE_LIMITS.labelNameChars, text(0, WORKSPACE_LIMITS.labelNameChars)),
+  description: orSealed(LIMITS.descriptionChars, body(LIMITS.descriptionChars)),
+  boardDescription: orSealed(
+    WORKSPACE_LIMITS.boardDescriptionChars,
+    body(WORKSPACE_LIMITS.boardDescriptionChars),
+  ),
+};
+/** A part's record of its keyring, when it is sealed. */
+const keyRecord = (o: Record<string, unknown>, path: string): { keyRecord?: string } => {
+  if (o.keyRecord === undefined) return {};
+  if (typeof o.keyRecord !== 'string' || !KEY_RECORD.test(o.keyRecord))
+    throw new Bad(`${path}.keyRecord: not a record`);
+  return { keyRecord: o.keyRecord };
+};
+
 function unique(seen: Set<string>, id: string, path: string): void {
   if (seen.has(id)) throw new Bad(`${path}.id: used twice in the file`);
   seen.add(id);
 }
 
 const CIPHER_FIELD = /^[A-Za-z0-9_-]{20,40000}$/;
-const WRAPPED = /^[A-Za-z0-9_-]{100,600}$/;
+/** A list's wrapped key: 82 characters under the Desk key (`src/cipher/list-key.ts`), or an age file in the old form, which a file made before task 20.3 holds. */
+const WRAPPED = /^(?:[A-Za-z0-9_-]{82}|[A-Za-z0-9_-]{100,600})$/;
 
 /** A sealed row's fields: only the names its table has, each ciphertext, and a list's `key` plain and wrapped. A field in the clear is no part of a sealed file. */
 function sealedFields(
@@ -172,6 +207,7 @@ function checklist(
   path: string,
   max: number,
   seen: Set<string>,
+  parseTitle: Parser<string> = title,
 ): ExportedChecklistItem[] {
   return list(v, path, max).map((raw, i) => {
     const at = `${path}[${i}]`;
@@ -180,7 +216,7 @@ function checklist(
     unique(seen, id, at);
     return {
       id,
-      title: get(o, 'title', title, at),
+      title: get(o, 'title', parseTitle, at),
       completedAt: get(o, 'completedAt', instant, at),
       position: get(o, 'position', position, at),
     };
@@ -291,7 +327,7 @@ function board(v: unknown, path: string): BoardPart {
     labelIds.add(id);
     return {
       id,
-      name: get(l, 'name', text(0, WORKSPACE_LIMITS.labelNameChars), at),
+      name: get(l, 'name', sealedOr.label, at),
       color: get(l, 'color', color, at),
     };
   });
@@ -302,7 +338,7 @@ function board(v: unknown, path: string): BoardPart {
     unique(ids, id, at);
     return {
       id,
-      name: get(l, 'name', name, at),
+      name: get(l, 'name', sealedOr.name, at),
       position: get(l, 'position', position, at),
       cards: list(l.cards, `${at}.cards`, WORKSPACE_LIMITS.cardsPerBoard).map(
         (rawCard, ci): ExportedBoardCard => {
@@ -332,8 +368,8 @@ function board(v: unknown, path: string): BoardPart {
           );
           return {
             id: cid,
-            title: get(c, 'title', title, cat).trim(),
-            description: get(c, 'description', body(LIMITS.descriptionChars), cat),
+            title: get(c, 'title', sealedOr.title, cat).trim(),
+            description: get(c, 'description', sealedOr.description, cat),
             dueDate,
             dueTime,
             dueEnd,
@@ -350,6 +386,7 @@ function board(v: unknown, path: string): BoardPart {
               `${cat}.checklist`,
               WORKSPACE_LIMITS.itemsPerCard,
               ids,
+              sealedOr.title,
             ),
             // A comment is read as a record and not written back (§20.2): its text and its limits are still the file's to keep honest.
             comments: list(c.comments, `${cat}.comments`, WORKSPACE_LIMITS.commentsPerCard).map(
@@ -371,14 +408,10 @@ function board(v: unknown, path: string): BoardPart {
   });
   return {
     id: get(o, 'id', uuid, path),
-    name: get(o, 'name', name, path),
+    name: get(o, 'name', sealedOr.name, path),
     color: get(o, 'color', color, path),
-    description: get(
-      o,
-      'description',
-      nullable(body(WORKSPACE_LIMITS.boardDescriptionChars)),
-      path,
-    ),
+    description: get(o, 'description', nullable(sealedOr.boardDescription), path),
+    ...keyRecord(o, path),
     visibility: get(o, 'visibility', oneOf('public', 'private'), path),
     archived: get(o, 'archived', bool, path),
     lists,
@@ -402,7 +435,8 @@ function workspace(v: unknown, path: string): WorkspacePart {
   const o = rec(v, path);
   return {
     id: get(o, 'id', uuid, path),
-    name: get(o, 'name', name, path),
+    name: get(o, 'name', sealedOr.name, path),
+    ...keyRecord(o, path),
     people: list(o.people, `${path}.people`, WORKSPACE_LIMITS.membersPerWorkspace).map(
       (raw, i) => ({
         ...person(raw, `${path}.people[${i}]`),

@@ -9,7 +9,7 @@
 | [`publishing.md`](publishing.md)                           | What a published board shows, and never shows (§14.6).                                                                  |
 | [`backup.md`](backup.md)                                   | What a backup holds, how to restore, export and import (§20, §21).                                                      |
 | [`security-review-phase-1.md`](security-review-phase-1.md) | The review of phase 1: what was checked, found, fixed and left (task 11.3).                                             |
-| `rfcs/`                                                    | Proposals reviewed before they are built. Created with the first one.                                                   |
+| [`rfcs/`](rfcs/)                                           | Proposals reviewed before they are built.                                                                               |
 | `research/`                                                | Open questions investigated before a design: what was read, found and recommended, dated. Created with the first one.   |
 | `workstreams/`                                             | Features that cross epics, as an ordered run of tasks in legs, with their decisions locked. Created with the first one. |
 

@@ -1,63 +1,57 @@
 import 'fake-indexeddb/auto';
-import * as age from 'age-encryption';
+import { openDB } from 'idb';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createIdentity } from './identity';
-import { deleteVault, forgetKey, keepIdentity, loadIdentity } from './vault';
+import { newListKey, unwrapListKey, wrapListKey } from './list-key';
+import { testKeys } from './test-keys';
+import { deleteVault, forgetKey, keepDeskKey, loadDeskKey } from './vault';
 
-/** What a device keeps so that a key is asked for once (DESIGN.md §9.2): per account, until forgotten, in whichever form the platform stores. */
+/**
+ * What a device keeps so that its Desk opens offline (RFC 0001 §3.2, task 20.3): the Desk key, per account, until forgotten, as a key that cannot be read
+ * back. The age key an older version kept is no longer read, and is deleted at sign-out (task 20.6).
+ */
 afterEach(async () => deleteVault());
 
 describe('the device’s vault', () => {
-  it('keeps an account’s key and gives back something that is the same key', async () => {
-    const person = await createIdentity();
-    const kept = await keepIdentity('ada', person.identity);
-    expect(['key', 'sealed']).toContain(kept);
-    const back = await loadIdentity('ada');
-    expect(back).toBeDefined();
-    // Whatever form it is kept in, it is the same key: it makes the same public key.
-    expect(await age.identityToRecipient(back as string | CryptoKey)).toBe(person.recipient);
-    if (kept === 'key') {
-      expect(back).toBeInstanceOf(CryptoKey);
-      expect((back as CryptoKey).extractable).toBe(false);
-    }
+  it('keeps an account’s Desk key, which cannot be read back, and gives back the same key', async () => {
+    const { deskKey } = await testKeys('ada');
+    await keepDeskKey('ada', deskKey);
+    const back = await loadDeskKey('ada');
+    expect(back).toBeInstanceOf(CryptoKey);
+    expect(back?.extractable).toBe(false);
+    // The same key: what one wraps, the other opens.
+    const raw = newListKey();
+    const wrapped = await wrapListKey(raw, deskKey, 'list');
+    expect(Array.from(await unwrapListKey(wrapped, back as CryptoKey, 'list'))).toEqual(
+      Array.from(raw),
+    );
   });
 
   it('keeps one account’s key apart from another’s, and forgets one without the other', async () => {
-    const [ada, grace] = [await createIdentity(), await createIdentity()];
-    await keepIdentity('ada', ada.identity);
-    await keepIdentity('grace', grace.identity);
-    expect(await age.identityToRecipient((await loadIdentity('ada')) as string | CryptoKey)).toBe(
-      ada.recipient,
-    );
+    const [ada, grace] = [await testKeys('ada'), await testKeys('grace')];
+    await keepDeskKey('ada', ada.deskKey);
+    await keepDeskKey('grace', grace.deskKey);
     await forgetKey('ada');
-    expect(await loadIdentity('ada')).toBeUndefined();
-    expect(await age.identityToRecipient((await loadIdentity('grace')) as string | CryptoKey)).toBe(
-      grace.recipient,
-    );
+    expect(await loadDeskKey('ada')).toBeUndefined();
+    expect(await loadDeskKey('grace')).toBeDefined();
     // Forgetting what was never kept is not an error.
     await forgetKey('nobody');
-    expect(await loadIdentity('nobody')).toBeUndefined();
+    expect(await loadDeskKey('nobody')).toBeUndefined();
   });
 
-  it('replaces a key kept before, and does not hold the secret as text where it can be read', async () => {
-    const [one, two] = [await createIdentity(), await createIdentity()];
-    await keepIdentity('ada', one.identity);
-    await keepIdentity('ada', two.identity);
-    expect(await age.identityToRecipient((await loadIdentity('ada')) as string | CryptoKey)).toBe(
-      two.recipient,
-    );
-    // What is on disk is a key that cannot be read back, or the identity sealed: never the text.
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('tusk-vault');
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
+  it('opens over what an older version kept, and deletes the age key it kept at sign-out', async () => {
+    // As version 0.6 left it: an age key in a store of its own, which this version no longer reads.
+    const old = await openDB('tusk-vault', 1, {
+      upgrade(db) {
+        db.createObjectStore('identity');
+      },
     });
-    const record = await new Promise<unknown>((resolve, reject) => {
-      const request = db.transaction('identity').objectStore('identity').get('ada');
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    db.close();
-    expect(JSON.stringify(record) ?? '').not.toContain('AGE-SECRET-KEY');
+    await old.put('identity', { kind: 'key', key: 'AGE-SECRET-KEY-1' }, 'grace');
+    old.close();
+    await keepDeskKey('grace', (await testKeys('grace')).deskKey);
+    expect(await loadDeskKey('grace')).toBeDefined();
+    await forgetKey('grace');
+    const after = await openDB('tusk-vault');
+    expect(await after.get('identity', 'grace')).toBeUndefined();
+    after.close();
   });
 });

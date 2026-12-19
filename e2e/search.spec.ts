@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { sendAsDevice } from './desk';
 import { EMAIL, PASSWORD, ensureAccount, trySignIn } from './helpers';
 
 /**
@@ -12,7 +13,6 @@ const unique = (stem: string) => `${stem} ${crypto.randomUUID().slice(0, 8)}`;
 test('typing in the search field finds cards by title, description and checklist item, as text, offline too', async ({
   page,
   context,
-  baseURL,
 }) => {
   await ensureAccount(page);
   await trySignIn(page, EMAIL, PASSWORD);
@@ -22,7 +22,6 @@ test('typing in the search field finds cards by title, description and checklist
   await expect(
     page.getByRole('navigation', { name: 'Lists' }).getByRole('link').first(),
   ).toBeVisible();
-  const origin = new URL(baseURL ?? 'http://localhost').origin;
   const requested: string[] = [];
   page.on('request', (request) => requested.push(request.url()));
   const mark = crypto.randomUUID().slice(0, 8);
@@ -37,42 +36,35 @@ test('typing in the search field finds cards by title, description and checklist
   });
   const milk = card(`Buy milk ${mark}`, { description: { v: 'The oat kind, for the porridge' } });
   const trip = card(`Plan trip ${mark}`);
-  const sent = await page.request.post('/api/sync', {
-    headers: { origin },
-    data: {
-      protocol: 2,
-      cursor: 0,
-      mutations: [
+  const sent = await sendAsDevice(page, [
+    {
+      mutationId: crypto.randomUUID(),
+      changes: [
+        { table: 'desk_list', id: listId, position: 'a0', fields: { title: { v: name } } },
+        milk,
+        trip,
+        card(`Save 50% today ${mark}`),
+        card(`Fifty percent ${mark}`),
+        card(`Un café ${mark}`),
+        card(`Left alone ${mark}`),
         {
-          mutationId: crypto.randomUUID(),
-          changes: [
-            { table: 'desk_list', id: listId, position: 'a0', fields: { title: { v: name } } },
-            milk,
-            trip,
-            card(`Save 50% today ${mark}`),
-            card(`Fifty percent ${mark}`),
-            card(`Un café ${mark}`),
-            card(`Left alone ${mark}`),
-            {
-              table: 'desk_check',
-              id: crypto.randomUUID(),
-              cardId: milk.id,
-              position: 'a0',
-              fields: { title: { v: 'wholemeal bread' } },
-            },
-            {
-              table: 'desk_check',
-              id: crypto.randomUUID(),
-              cardId: trip.id,
-              position: 'a0',
-              fields: { title: { v: 'book a CAFÉ for the evening' } },
-            },
-          ],
+          table: 'desk_check',
+          id: crypto.randomUUID(),
+          cardId: milk.id,
+          position: 'a0',
+          fields: { title: { v: 'wholemeal bread' } },
+        },
+        {
+          table: 'desk_check',
+          id: crypto.randomUUID(),
+          cardId: trip.id,
+          position: 'a0',
+          fields: { title: { v: 'book a CAFÉ for the evening' } },
         },
       ],
     },
-  });
-  expect(sent.status()).toBe(200);
+  ]);
+  expect(sent.results.filter((each) => each.status !== 'applied')).toEqual([]);
   await page.reload();
   await expect(page.getByRole('link', { name: new RegExp(`^${name}`) })).toBeVisible();
 

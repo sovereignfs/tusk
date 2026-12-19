@@ -6,7 +6,7 @@ import { testTarget } from '../db/test-support';
 import { saveSettings } from '../settings/account-settings';
 import { applyMutation } from '../sync/apply';
 import { account, card, list, makeStore, mutation } from '../sync/test-support';
-import { openText } from '../workspaces/content';
+
 import { seedWorld, type World } from '../workspaces/testing/roles';
 import { briefLine, minusMinutes, tick } from './job';
 
@@ -51,8 +51,7 @@ async function noticesOf(who: string) {
   );
   return rows.map((row) => ({
     kind: row.kind,
-    text: (JSON.parse(openText('notice', row.id, 'details', row.details)) as { title: string })
-      .title,
+    text: (JSON.parse(row.details) as { title: string }).title,
   }));
 }
 

@@ -1,7 +1,12 @@
 'use client';
 
 import { useState } from 'react';
+import { useContentKeys } from '../boards/content-keys';
 import { useWorkspaces } from '../boards/workspaces';
+import { hasSealed } from '../cipher/sealed-form';
+import { openFile } from '../portability/open-file';
+import { sealImport, serverPart } from '../portability/seal-import';
+import { serialise } from '../portability/format';
 import { cardCount, checkCount, listsOf } from '../local/store';
 import { importDesk, type ImportedDesk } from '../portability/import-desk';
 import {
@@ -45,6 +50,7 @@ export function ImportSection() {
   const client = useSync();
   const workspaces = useWorkspaces();
   const key = useKey();
+  const { ringOf, fromRecord, sealing, newKey } = useContentKeys();
   const [stage, setStage] = useState<Stage>({ kind: 'idle' });
   const [target, setTarget] = useState('');
 
@@ -53,7 +59,25 @@ export function ImportSection() {
     setTarget('');
     if (file.size > MAX_FILE_BYTES)
       return setStage({ kind: 'refused', error: 'the file is over 50 MB' });
-    const source = await file.text();
+    let source = await file.text();
+    // A backup holds sealed workspaces and boards, with this person's records of their keys (task 20.5): opened here, with their app key, before
+    // anything else reads it. The server takes nothing sealed.
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(source);
+    } catch {
+      parsed = undefined;
+    }
+    if (parsed !== undefined && hasSealed(parsed)) {
+      const opened = await openFile(parsed, ringOf, fromRecord);
+      if (!opened.ok)
+        return setStage({
+          kind: 'refused',
+          error:
+            'it holds sealed boards that your key does not open: it may be a backup of another account, or your key is not open on this device',
+        });
+      source = JSON.stringify(opened.value);
+    }
     const read = validateFile(source);
     if (!read.ok) return setStage({ kind: 'refused', error: read.error });
     setStage({
@@ -80,33 +104,36 @@ export function ImportSection() {
 
   async function run() {
     if (stage.kind !== 'ready') return;
-    const { file, source } = stage;
+    const { file } = stage;
     setStage({ kind: 'working' });
     try {
       // A Desk sealed with a key (a backup of an account that has one) is opened with the key this Desk has, and imported like any other under new ids, which
       // are then sealed again under the new lists' keys. Without the key, or with another, it says so and writes nothing.
       let deskSource = file.desk;
       if (file.sealedDesk) {
-        if (key.identity === undefined)
+        const cipher = key.cipher;
+        if (cipher === undefined)
           return setStage({
             kind: 'failed',
             message:
-              'This file holds a Desk sealed with a key, and the key is needed to read it. Give your Desk that key first (unlock it, or turn the same key on in Settings > Data > Encryption), then import it. Nothing was imported.',
+              'This file holds a sealed Desk, and your Desk needs to be open on this device to read it. Unlock Tusk, then import it. Nothing was imported.',
           });
-        const opened = await unsealDesk(file.sealedDesk, key.identity);
+        const opened = await unsealDesk(file.sealedDesk, (wrapped, listId) =>
+          cipher.openListKey(wrapped, listId),
+        );
         if (!opened.ok)
           return setStage({
             kind: 'failed',
             message:
               opened.reason === 'wrong_key'
-                ? 'This file was sealed with a different key than the one your Desk has. Nothing was imported.'
+                ? 'This file was sealed by another account. Nothing was imported.'
                 : 'This file could not be opened with your key. It may be damaged. Nothing was imported.',
           });
         deskSource = opened.desk;
       } else if (file.desk && key.status === 'locked') {
         return setStage({
           kind: 'failed',
-          message: 'Unlock your Desk with its key first, then import. Nothing was imported.',
+          message: 'Open your Desk on this device first, then import. Nothing was imported.',
         });
       }
       const desk = await deskPart(deskSource);
@@ -121,10 +148,34 @@ export function ImportSection() {
         const workspace = file.scope === 'board' ? target : '';
         if (file.scope === 'board' && workspace === '')
           return setStage({ kind: 'failed', message: 'Choose a workspace for the board.' });
-        const reply = await fetch(
-          `/api/import${workspace ? `?workspace=${encodeURIComponent(workspace)}` : ''}`,
-          { method: 'POST', headers: { 'content-type': 'application/json' }, body: source },
-        );
+        // Only the server's part goes, and for a person whose new boards are sealed, sealed here for its new rows (task 20.5).
+        let body: string;
+        try {
+          body = serialise(
+            sealing
+              ? await sealImport(file, async (scope, scopeId) => {
+                  const made = await newKey(scope, scopeId);
+                  const ring = ringOf(scope, scopeId);
+                  if (!made || !ring) throw new Error('no key');
+                  return { ring, record: made.record };
+                })
+              : serverPart(file),
+          );
+        } catch {
+          return setStage({
+            kind: 'failed',
+            message:
+              'Your key is not open on this device, so this cannot be imported yet. Nothing was imported.',
+          });
+        }
+        const query = new URLSearchParams();
+        if (workspace) query.set('workspace', workspace);
+        if (sealing) query.set('sealed', '1');
+        const reply = await fetch(`/api/import${query.size > 0 ? `?${query}` : ''}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body,
+        });
         if (!reply.ok) {
           const body = (await reply.json().catch(() => ({}))) as { error?: string };
           return setStage({

@@ -61,7 +61,8 @@ test('the Inbox lists what is assigned to the person across their boards, and ha
   await expect(page).toHaveURL(/\/inbox$/);
   const assigned = page.getByRole('region', { name: 'Assigned to me' });
   await expect(assigned.getByRole('link', { name: card })).toBeVisible();
-  await expect(assigned.getByText('Plan')).toBeVisible();
+  // Its board is named with it; a run that failed half way may have left another board of the name.
+  await expect(assigned.getByText('Plan', { exact: true }).first()).toBeVisible();
   // What a person is told is the bell's and not the Inbox's: nothing of the kind is here.
   await expect(page.getByRole('region', { name: 'Notifications' })).toHaveCount(0);
   await assigned.getByRole('link', { name: card }).click();

@@ -1,19 +1,16 @@
 name: CI
 
+# CI runs only where a change is about to reach what is released (CONTRIBUTING.md, "Continuous integration"): on a promotion pull request into
+# `main` that is not a draft, and by hand (Actions -> CI -> Run workflow) for any branch. Never for `develop` or a feature branch, which the
+# pre-push hook checks locally. `main` changes only by merging a promotion, whose run already checked that merge result.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
     # `ready_for_review` is how a draft starts running CI, and `labeled` and `unlabeled` are how `skip-ci` takes effect straight away.
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
-  # So that a dependency's new release cannot quietly break the build unnoticed between commits.
-  schedule:
-    - cron: '0 6 * * 1'
+  workflow_dispatch:
 
 # A pull request that is a draft, or carries the `skip-ci` label, runs nothing: the `changes` job has the guard, and every other job needs it.
-# A push to main runs, because a rebase-and-merge makes new commits and the pull request's run does not vouch for the one that lands. The weekly
-# schedule runs every job, because it exists to catch what a dependency broke.
 
 permissions:
   contents: read
@@ -216,6 +213,11 @@ jobs:
       # answers its health check on the right dialect (task 1.5). It runs before the tests because they empty and refill the stores.
       - run: pnpm build
       - name: A fresh instance boots
+        # With no core set, Tusk is standalone and signs people in with its own accounts (RFC 0001 §1), which need the address people use and a
+        # secret: the documented variables an operator sets. The secret belongs to this job alone.
+        env:
+          TUSK_URL: http://localhost:3999
+          TUSK_AUTH_SECRET: ci-boot-check-secret-for-this-job-only-0123456789abcdef
         run: pnpm boot-check
 
       # What only a browser can show (task 1.9), on this leg's database, **before the unit tests**, which put accounts of their own in the same database (and the
@@ -236,10 +238,6 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 7
-
-      # The real `age` and `age-keygen`, so that the cipher is held to the format and not to itself (task 14.1): src/cipher/testing.ts fails without them in CI.
-      - name: Install age
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends age
 
       # A leg sets the variables an operator would set, and the boot above used them as they are. The tests are given the same database under
       # TUSK_TEST_* names instead, because they drop whole schemas and namespaces and must never be pointed at a real database by the variables
@@ -333,12 +331,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The release script needs pnpm on the path, as the commands it checks do.
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - name: shellcheck
-        run: shellcheck -x scripts/*.sh scripts/lib/*.sh scripts/release/*.sh
+        run: shellcheck -x scripts/*.sh
       - name: The classifier's tests
         run: scripts/test-ci-changes.sh
-      # The release script, against throwaway repositories and a stand-in for gh (task 11.4).
-      - name: The release script's tests
-        run: scripts/test-release.sh

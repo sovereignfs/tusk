@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { deskOnServer } from './desk';
 import { EMAIL, PASSWORD, ensureAccount, trySignIn } from './helpers';
 
 /**
@@ -29,13 +30,9 @@ async function addList(page: Page, name: string) {
 }
 
 /** What the server has of this account, as a device that starts from nothing is sent it. */
-async function onServer(page: Page, origin: string) {
-  const reply = await page.request.post('/api/sync', {
-    headers: { origin },
-    data: { protocol: 2, cursor: 0, mutations: [], limit: 2000 },
-  });
-  const body = await reply.json();
-  return body.pull.rows.filter((row: { table: string }) => row.table === 'desk_list') as {
+async function onServer(page: Page) {
+  const pulled = await deskOnServer(page);
+  return pulled.filter((row: { table: string }) => row.table === 'desk_list') as {
     id: string;
     position: string;
     deletedAt: number | null;
@@ -58,7 +55,7 @@ test('there is always a first list, made once however many devices come first', 
   expect(await backlogs.count()).toBeLessThanOrEqual(1);
 });
 
-test('a list is made from the +, appears at once, and opens', async ({ page, baseURL }) => {
+test('a list is made from the +, appears at once, and opens', async ({ page }) => {
   await signedIn(page);
   const name = unique('Garden');
   await addList(page, name);
@@ -76,9 +73,8 @@ test('a list is made from the +, appears at once, and opens', async ({ page, bas
   await expect(row).toHaveAttribute('aria-current', 'page');
 
   // It reaches the server, and a device that starts later finds it.
-  const origin = new URL(baseURL ?? 'http://localhost').origin;
   await expect
-    .poll(async () => (await onServer(page, origin)).some((l) => l.fields.title?.v === name))
+    .poll(async () => (await onServer(page)).some((l) => l.fields.title?.v === name))
     .toBe(true);
   await page.reload();
   await expect(page.getByRole('link', { name: new RegExp(`^${name}`) })).toBeVisible();
@@ -105,10 +101,8 @@ test('an empty name makes nothing, and Escape puts the field away', async ({ pag
 test('with the network off a list is still made at once, and is sent when it comes back', async ({
   page,
   context,
-  baseURL,
 }) => {
   await signedIn(page);
-  const origin = new URL(baseURL ?? 'http://localhost').origin;
   const name = unique('Offline');
   await context.setOffline(true);
   await addList(page, name);
@@ -118,7 +112,7 @@ test('with the network off a list is still made at once, and is sent when it com
   await context.setOffline(false);
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
   await expect
-    .poll(async () => (await onServer(page, origin)).some((l) => l.fields.title?.v === name), {
+    .poll(async () => (await onServer(page)).some((l) => l.fields.title?.v === name), {
       timeout: 20_000,
     })
     .toBe(true);
@@ -126,10 +120,8 @@ test('with the network off a list is still made at once, and is sent when it com
 
 test('lists are dragged into order, at once, and the order is the same after a reload and on the server, with one row written', async ({
   page,
-  baseURL,
 }) => {
   await signedIn(page);
-  const origin = new URL(baseURL ?? 'http://localhost').origin;
   const names = [unique('First'), unique('Second'), unique('Third')];
   for (const name of names) await addList(page, name);
   const sidebar = page.getByRole('navigation', { name: 'Lists' });
@@ -141,11 +133,10 @@ test('lists are dragged into order, at once, and the order is the same after a r
   await expect
     .poll(
       async () =>
-        (await onServer(page, origin)).filter((l) => names.includes(l.fields.title?.v ?? ''))
-          .length,
+        (await onServer(page)).filter((l) => names.includes(l.fields.title?.v ?? '')).length,
     )
     .toBe(3);
-  const before = new Map((await onServer(page, origin)).map((l) => [l.id, l.position]));
+  const before = new Map((await onServer(page)).map((l) => [l.id, l.position]));
 
   // The sidebar scrolls once an account has many lists (the tests share one): the three are brought into view together, and measured after that.
   await sidebar.getByRole('link', { name: new RegExp(`^${names[2]}`) }).scrollIntoViewIfNeeded();
@@ -166,9 +157,7 @@ test('lists are dragged into order, at once, and the order is the same after a r
   // The same after a reload, which is a device starting and pulling from the server.
   await expect
     .poll(async () => {
-      const rows = (await onServer(page, origin)).filter((l) =>
-        names.includes(l.fields.title?.v ?? ''),
-      );
+      const rows = (await onServer(page)).filter((l) => names.includes(l.fields.title?.v ?? ''));
       return rows.sort((a, b) => (a.position < b.position ? -1 : 1)).map((l) => l.fields.title?.v);
     })
     .toEqual([names[2], names[0], names[1]]);
@@ -176,7 +165,7 @@ test('lists are dragged into order, at once, and the order is the same after a r
   await expect.poll(order).toEqual([names[2], names[0], names[1]]);
 
   // One row changed its position, and the other two did not.
-  const after = await onServer(page, origin);
+  const after = await onServer(page);
   const changed = after.filter((l) => before.has(l.id) && before.get(l.id) !== l.position);
   expect(changed.map((l) => l.fields.title?.v)).toEqual([names[2]]);
 });

@@ -8,9 +8,7 @@ import { DrawerNavigation } from './AppSidebar';
 import { FirstList } from './FirstList';
 import { Sidebar } from './Sidebar';
 import { CardDetail } from './CardDetail';
-import { KeyOffer } from './KeyOffer';
 import { useKey } from './KeyContext';
-import { UnlockKey } from './UnlockKey';
 
 /**
  * Below the shell's header (DESIGN.md §17.4): a sidebar of 280px, the content, and a right sidebar of 360px **that is there only while a card is
@@ -42,8 +40,8 @@ export function Frame({ children }: { children: ReactNode }) {
   const [kept, setKept] = useState(beside);
   if (!inSettings && kept !== beside) setKept(beside);
   const withLists = inSettings ? kept : beside;
-  // A Desk that is sealed to a key this device does not have shows nothing of itself (DESIGN.md §9.1): not its lists, not its cards, not a first list.
-  // Hidden too while a sealed Desk's key is being looked for: what a device last knew is enough, and nothing blank is shown meanwhile.
+  // A sealed Desk whose key this device does not have shows nothing of itself (DESIGN.md §9.1): not its lists, not its cards, not a first list. Hidden too
+  // while its key is being looked for (what a device last knew is enough, and nothing blank is shown meanwhile).
   const locked = key.status === 'locked' || (key.sealed && key.status === 'loading');
 
   return (
@@ -61,10 +59,9 @@ export function Frame({ children }: { children: ReactNode }) {
               : {}),
           }}
         >
-          {onDesk ? <KeyOffer /> : null}
           {onDesk && key.progress ? (
             <p role="status" aria-label="Sealing the Desk">
-              Sealing your Desk with your key
+              Sealing your Desk with your Tusk key
               {key.progress.total > 0
                 ? `: ${Math.min(key.progress.done, key.progress.total)} of ${key.progress.total}`
                 : ''}
@@ -72,7 +69,10 @@ export function Frame({ children }: { children: ReactNode }) {
             </p>
           ) : null}
           {locked && onDesk ? (
-            <UnlockKey />
+            key.status === 'locked' ? (
+              // The app key's own prompt is above, when there is a network to open it with; offline there is nothing to ask, and this says why.
+              <p role="status">Your Desk opens on this device once Tusk is unlocked.</p>
+            ) : null
           ) : card && mobile && !locked ? (
             // A card's detail on a phone is a page of its own, in place of the list it was opened from; its Close goes back to the list.
             <CardDetail cardId={card} />

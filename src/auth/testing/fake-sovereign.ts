@@ -44,6 +44,8 @@ interface Pending {
   redirectUri: string;
   challenge: string;
   nonce: string | undefined;
+  /** The scopes asked for: `offline_access` gets a refresh token, as from core. */
+  scope: string;
   user: FakeUser;
   overrides: LoginOverrides;
   used: boolean;
@@ -140,15 +142,16 @@ export async function startFakeSovereign(
         res.end(JSON.stringify(body));
       };
       try {
-        if (url.pathname === `${PATH}/.well-known/openid-configuration`) {
+        // Core's issuer is the bare instance address; its endpoints are under `/api/auth` (core-app §3.6).
+        if (url.pathname === '/.well-known/openid-configuration') {
           const document: Record<string, unknown> = {
             issuer,
-            authorization_endpoint: `${issuer}/oauth2/authorize`,
-            token_endpoint: `${issuer}/oauth2/token`,
-            jwks_uri: `${issuer}/jwks`,
-            userinfo_endpoint: `${issuer}/oauth2/userinfo`,
-            end_session_endpoint: `${issuer}/oauth2/end-session`,
-            scopes_supported: ['openid', 'profile', 'email', 'offline_access'],
+            authorization_endpoint: `${issuer}${PATH}/oauth2/authorize`,
+            token_endpoint: `${issuer}${PATH}/oauth2/token`,
+            jwks_uri: `${issuer}${PATH}/jwks`,
+            userinfo_endpoint: `${issuer}${PATH}/oauth2/userinfo`,
+            end_session_endpoint: `${issuer}${PATH}/oauth2/end-session`,
+            scopes_supported: ['openid', 'profile', 'email', 'keys', 'offline_access'],
             response_types_supported: ['code'],
             response_modes_supported: ['query'],
             grant_types_supported: ['authorization_code', 'client_credentials', 'refresh_token'],
@@ -197,6 +200,7 @@ export async function startFakeSovereign(
               redirectUri,
               challenge: q.get('code_challenge') as string,
               nonce: q.get('nonce') ?? undefined,
+              scope: q.get('scope') ?? '',
               user: next.user,
               overrides: next.overrides,
               used: false,
@@ -248,8 +252,11 @@ export async function startFakeSovereign(
             access_token: accessToken,
             token_type: 'Bearer',
             expires_in: 3600,
-            scope: 'openid profile email',
+            scope: pending.scope,
             id_token: idToken,
+            ...(pending.scope.split(' ').includes('offline_access')
+              ? { refresh_token: `rt_${randomBytes(24).toString('base64url')}` }
+              : {}),
           });
         }
 
@@ -273,7 +280,7 @@ export async function startFakeSovereign(
   });
 
   await new Promise<void>((resolve) => server.listen(options.port ?? 0, resolve));
-  issuer = `http://localhost:${(server.address() as AddressInfo).port}${PATH}`;
+  issuer = `http://localhost:${(server.address() as AddressInfo).port}`;
 
   return {
     issuer,

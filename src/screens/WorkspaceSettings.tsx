@@ -2,6 +2,7 @@
 
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { failureMessage, useWorkspaces } from '../boards/workspaces';
+import { useContainerExport } from '../portability/useContainerExport';
 import { WORKSPACE_LIMITS, type Person, type Role, type WorkspaceRow } from '../workspaces/format';
 import {
   Alert,
@@ -32,6 +33,7 @@ export function WorkspaceSettings({
   onDelete: () => void;
 }) {
   const { perform } = useWorkspaces();
+  const exportContainer = useContainerExport();
   const owner = workspace.role === 'owner';
   const [people, setPeople] = useState<readonly Person[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -83,6 +85,8 @@ export function WorkspaceSettings({
 
   const setRole = (person: Person, role: Role) =>
     act({ op: 'member.setRole', workspaceId: workspace.id, accountId: person.accountId, role });
+  // Someone about to be taken out of the workspace: asked first, since what they already saw stays theirs and the rest is gone for them.
+  const [removing, setRemoving] = useState<Person | null>(null);
   const remove = (person: Person) =>
     act({ op: 'member.remove', workspaceId: workspace.id, accountId: person.accountId });
 
@@ -154,7 +158,7 @@ export function WorkspaceSettings({
                           size="sm"
                           disabled={busy}
                           aria-label={`Remove ${person.name}`}
-                          onClick={() => void remove(person)}
+                          onClick={() => setRemoving(person)}
                         >
                           Remove
                         </Button>
@@ -198,9 +202,7 @@ export function WorkspaceSettings({
             {owner ? (
               <Button
                 variant="secondary"
-                onClick={() =>
-                  window.location.assign(`/api/export?scope=workspace&id=${workspace.id}`)
-                }
+                onClick={() => void exportContainer('workspace', workspace.id)}
               >
                 Export workspace
               </Button>
@@ -213,6 +215,25 @@ export function WorkspaceSettings({
           </div>
         </section>
       </div>
+      <ConfirmDialog
+        open={removing !== null}
+        onClose={() => setRemoving(null)}
+        title={`Remove ${removing?.name ?? ''} from this workspace?`}
+        message={
+          <>
+            They will no longer see <strong>{workspace.name}</strong> or its boards, and are taken
+            off its cards. Nothing added from now on reaches them; what they have already seen or
+            exported stays with them. Someone will have to add them again to bring them back.
+          </>
+        }
+        confirmLabel="Remove"
+        destructive
+        onConfirm={() => {
+          const person = removing;
+          setRemoving(null);
+          if (person) void remove(person);
+        }}
+      />
       <ConfirmDialog
         open={leaving}
         onClose={() => setLeaving(false)}

@@ -3,7 +3,7 @@ import type { Database } from '../db/client';
 import { dbAll, dbGet } from '../db/exec';
 import * as postgresApp from '../db/schema/postgres/app';
 import * as sqliteApp from '../db/schema/sqlite/app';
-import { openText } from './content';
+
 import { tablesOf } from './tables';
 
 /**
@@ -58,7 +58,7 @@ export async function dueBoardCards(
                       WHERE a.card_id = c.id AND s.reminders_on = ${flag(database, true)} AND s.time_zone = ${zone})
         ORDER BY c.due_time, c.id LIMIT ${limit}`,
   );
-  return rows.map((row) => ({ ...row, title: openText('card', row.id, 'title', row.title) }));
+  return rows.map((row) => ({ ...row, title: row.title }));
 }
 
 /** Claims the card's reminder for the time it is due: true only for the one that does. */

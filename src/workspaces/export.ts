@@ -10,7 +10,7 @@ import type {
   WorkspacePart,
 } from '../portability/format';
 import { boardsVisibleTo, workspacesOwnedBy } from './can';
-import { inNameOrder, nameOrderSql, open, openText, operatorRing } from './content';
+
 import { tablesOf } from './tables';
 
 /**
@@ -36,6 +36,23 @@ const personOf = (
 const byPerson = (a: ExportedPerson, b: ExportedPerson) =>
   a.name < b.name ? -1 : a.name > b.name ? 1 : a.email < b.email ? -1 : a.email > b.email ? 1 : 0;
 const iso = (ms: number | string) => new Date(Number(ms)).toISOString();
+
+/**
+ * The asker's own record of a sealed container's keyring (RFC 0001 §5, task 20.5): what is exported of a sealed workspace or board is sealed, so the file
+ * carries what opens it, for the asker alone, under their app key, which the server does not have. Nothing for a container that is not sealed.
+ */
+async function keyRecordOf(
+  database: Database,
+  scope: 'workspace' | 'board',
+  scopeId: string,
+  accountId: string,
+): Promise<{ keyRecord?: string }> {
+  const row = await dbGet<{ record: string }>(
+    database,
+    sql`SELECT record FROM ${tablesOf(database).contentKey} WHERE scope = ${scope} AND scope_id = ${scopeId} AND account_id = ${accountId}`,
+  );
+  return row ? { keyRecord: row.record } : {};
+}
 
 /**
  * Takes any id of a person out of what an activity row kept (it holds the names its sentence needs, as they were, and may also hold ids): a key that is
@@ -81,8 +98,8 @@ export async function exportBoard(
         FROM ${t.board} b WHERE b.id = ${boardId} AND b.id IN ${boardsVisibleTo(database, accountId)}`,
   );
   if (!board) return undefined;
-  const boardName = openText('board', board.id, 'name', board.name);
-  const boardDescription = open('board', board.id, 'description', board.description);
+  const boardName = board.name;
+  const boardDescription = board.description;
 
   const lists = await dbAll<{ id: string; name: string; position: string }>(
     database,
@@ -169,8 +186,8 @@ export async function exportBoard(
 
   const cardPart = (card: (typeof cards)[number]): ExportedBoardCard => ({
     id: card.id,
-    title: openText('card', card.id, 'title', card.title),
-    description: open('card', card.id, 'description', card.description) ?? '',
+    title: card.title,
+    description: card.description ?? '',
     dueDate: card.dueDate,
     dueTime: card.dueTime,
     dueEnd: card.dueEnd,
@@ -182,13 +199,13 @@ export async function exportBoard(
       .sort(byPerson),
     checklist: (itemsOf.get(card.id) ?? []).map((item): ExportedChecklistItem => ({
       id: item.id,
-      title: openText('checklist_item', item.id, 'title', item.title),
+      title: item.title,
       completedAt: item.completedAt === null ? null : Number(item.completedAt),
       position: item.position,
     })),
     comments: (commentsOf.get(card.id) ?? []).map((row) => ({
       author: personOf(profiles, row.authorId),
-      body: openText('comment', row.id, 'body', row.body),
+      body: row.body,
       createdAt: iso(row.createdAt),
       editedAt: row.editedAt === null ? null : iso(row.editedAt),
     })),
@@ -203,18 +220,18 @@ export async function exportBoard(
     archived: board.archivedAt !== null,
     lists: lists.map((list) => ({
       id: list.id,
-      name: openText('board_list', list.id, 'name', list.name),
+      name: list.name,
       position: list.position,
       cards: cards.filter((card) => card.listId === list.id).map(cardPart),
     })),
     labels: labels.map((label) => ({
       ...label,
-      name: openText('label', label.id, 'name', label.name),
+      name: label.name,
     })),
     activity: activity.map((row) => {
       let details: unknown = {};
       try {
-        details = JSON.parse(openText('activity', row.id, 'details', row.details));
+        details = JSON.parse(row.details);
       } catch {
         // A row whose details cannot be read says what it was and nothing more.
       }
@@ -226,6 +243,7 @@ export async function exportBoard(
         createdAt: iso(row.createdAt),
       };
     }),
+    ...(await keyRecordOf(database, 'board', board.id, accountId)),
   };
 }
 
@@ -256,13 +274,9 @@ export async function exportWorkspace(
 
   const boardRows = await dbAll<{ id: string; name: string }>(
     database,
-    sql`SELECT id, name FROM ${t.board} WHERE workspace_id = ${workspaceId} ${sql.raw(nameOrderSql('name', 'id'))} ${operatorRing() ? sql`` : sql`LIMIT ${CAP}`}`,
+    sql`SELECT id, name FROM ${t.board} WHERE workspace_id = ${workspaceId} ${sql.raw('ORDER BY name, id')} ${sql`LIMIT ${CAP}`}`,
   );
-  const boardIds = inNameOrder(
-    boardRows,
-    (row) => openText('board', row.id, 'name', row.name),
-    CAP,
-  );
+  const boardIds = boardRows;
   const boards: BoardPart[] = [];
   for (const { id } of boardIds) {
     const part = await exportBoard(database, directory, accountId, id);
@@ -270,7 +284,8 @@ export async function exportWorkspace(
   }
   return {
     id: workspace.id,
-    name: openText('workspace', workspace.id, 'name', workspace.name),
+    name: workspace.name,
+    ...(await keyRecordOf(database, 'workspace', workspace.id, accountId)),
     people,
     boards,
   };
@@ -285,13 +300,9 @@ export async function exportOwned(
   const t = tablesOf(database);
   const ownedRows = await dbAll<{ id: string; name: string }>(
     database,
-    sql`SELECT w.id AS id, w.name AS name FROM ${t.workspace} w WHERE w.id IN ${workspacesOwnedBy(database, accountId)} ${sql.raw(nameOrderSql('w.name', 'w.id'))} ${operatorRing() ? sql`` : sql`LIMIT ${CAP}`}`,
+    sql`SELECT w.id AS id, w.name AS name FROM ${t.workspace} w WHERE w.id IN ${workspacesOwnedBy(database, accountId)} ${sql.raw('ORDER BY w.name, w.id')} ${sql`LIMIT ${CAP}`}`,
   );
-  const owned = inNameOrder(
-    ownedRows,
-    (row) => openText('workspace', row.id, 'name', row.name),
-    CAP,
-  );
+  const owned = ownedRows;
   const out: WorkspacePart[] = [];
   for (const { id } of owned) {
     const part = await exportWorkspace(database, directory, accountId, id);

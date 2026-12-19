@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { deskOnServer } from './desk';
 import { EMAIL, PASSWORD, ensureAccount, trySignIn } from './helpers';
 
 /**
@@ -175,10 +176,8 @@ test('deleting offers Undo, which brings the task back', async ({ page }) => {
 test('with the network off, adding and ticking show at once, and are sent when it comes back', async ({
   page,
   context,
-  baseURL,
 }) => {
   await openNewList(page);
-  const origin = new URL(baseURL ?? 'http://localhost').origin;
   const title = unique('On the train');
   await context.setOffline(true);
   await add(page, title);
@@ -191,12 +190,8 @@ test('with the network off, adding and ticking show at once, and are sent when i
   await expect
     .poll(
       async () => {
-        const reply = await page.request.post('/api/sync', {
-          headers: { origin },
-          data: { protocol: 2, cursor: 0, mutations: [], limit: 2000 },
-        });
-        const body = await reply.json();
-        return body.pull.rows.some(
+        const pulled = await deskOnServer(page);
+        return pulled.some(
           (row: {
             table: string;
             fields: { title?: { v: string }; completedAt?: { v: number | null } };
@@ -256,10 +251,8 @@ test.describe('subtasks', () => {
 
   test('ticking the parent ticks the open ones and leaves the time of the one that was done, and reopening it reopens nothing', async ({
     page,
-    baseURL,
   }) => {
     const { title, detail } = await taskOpen(page);
-    const origin = new URL(baseURL ?? 'http://localhost').origin;
     for (const sub of ['One', 'Two', 'Three']) await addSub(detail, sub);
     const subs = detail.getByRole('region', { name: 'Checklist' });
     await subs.getByRole('checkbox', { name: 'Done: Two' }).click();
@@ -268,11 +261,8 @@ test.describe('subtasks', () => {
     ).toHaveAccessibleName('1 of 3 items done');
 
     const completedAt = async () => {
-      const reply = await page.request.post('/api/sync', {
-        headers: { origin },
-        data: { protocol: 2, cursor: 0, mutations: [], limit: 2000 },
-      });
-      const rows = (await reply.json()).pull.rows as {
+      const pulled = await deskOnServer(page);
+      const rows = pulled as {
         table: string;
         fields: { title?: { v: string }; completedAt?: { v: number | null } };
       }[];
@@ -344,12 +334,9 @@ test.describe('subtasks', () => {
 
 test.describe('putting tasks in order', () => {
   /** What the server holds of this account's tasks, by title. */
-  async function positions(page: Page, origin: string, wanted: string[]) {
-    const reply = await page.request.post('/api/sync', {
-      headers: { origin },
-      data: { protocol: 2, cursor: 0, mutations: [], limit: 2000 },
-    });
-    const rows = (await reply.json()).pull.rows as {
+  async function positions(page: Page, wanted: string[]) {
+    const pulled = await deskOnServer(page);
+    const rows = pulled as {
       table: string;
       position: string;
       fields: { title?: { v: string } };
@@ -385,17 +372,14 @@ test.describe('putting tasks in order', () => {
 
   test('a task is dragged into place at once, only that row is written, and the order is the same after a reload', async ({
     page,
-    baseURL,
   }) => {
-    const origin = new URL(baseURL ?? 'http://localhost').origin;
     const [first, second, third] = await threeTasks(page);
     await expect
       .poll(
-        async () =>
-          Object.keys(await positions(page, origin, [first, second, third] as string[])).length,
+        async () => Object.keys(await positions(page, [first, second, third] as string[])).length,
       )
       .toBe(3);
-    const before = await positions(page, origin, [first, second, third] as string[]);
+    const before = await positions(page, [first, second, third] as string[]);
 
     // The last is dragged to the top.
     await drag(page, third as string, first as string);
@@ -404,11 +388,10 @@ test.describe('putting tasks in order', () => {
     await expect(page).not.toHaveURL(/\?card=/);
     await expect
       .poll(
-        async () =>
-          (await positions(page, origin, [first, second, third] as string[]))[third as string],
+        async () => (await positions(page, [first, second, third] as string[]))[third as string],
       )
       .not.toBe(before[third as string]);
-    const after = await positions(page, origin, [first, second, third] as string[]);
+    const after = await positions(page, [first, second, third] as string[]);
     expect(after[first as string]).toBe(before[first as string]);
     expect(after[second as string]).toBe(before[second as string]);
 
@@ -511,11 +494,8 @@ test.describe('putting tasks in order', () => {
     const cardId = new URL(page.url()).searchParams.get('card');
     await expect
       .poll(async () => {
-        const reply = await page.request.post('/api/sync', {
-          headers: { origin: new URL(page.url()).origin },
-          data: { protocol: 2, cursor: 0, mutations: [], limit: 2000 },
-        });
-        const rows = (await reply.json()).pull.rows as {
+        const pulled = await deskOnServer(page);
+        const rows = pulled as {
           table: string;
           cardId?: string;
           position: string;
@@ -566,15 +546,10 @@ test('deleting a task with subtasks takes them with it, and Undo brings back tho
 });
 
 test.describe('seeing a list the way one wants', () => {
-  const origin = (baseURL?: string) => new URL(baseURL ?? 'http://localhost').origin;
-
   /** The list's fields as the server holds them, by its title. */
   async function listFields(page: Page, baseURL: string | undefined, name: string) {
-    const reply = await page.request.post('/api/sync', {
-      headers: { origin: origin(baseURL) },
-      data: { protocol: 2, cursor: 0, mutations: [], limit: 2000 },
-    });
-    const rows = (await reply.json()).pull.rows as {
+    const pulled = await deskOnServer(page);
+    const rows = pulled as {
       table: string;
       fields: Record<string, { v: unknown }>;
     }[];
@@ -722,7 +697,6 @@ test.describe('seeing a list the way one wants', () => {
 
 test('a card is marked in progress from its detail: a small mark by its title, on the server, after a reload, and Done wins over it', async ({
   page,
-  baseURL,
 }) => {
   await openNewList(page);
   const title = unique('Underway');
@@ -738,11 +712,8 @@ test('a card is marked in progress from its detail: a small mark by its title, o
   await expect(page.getByRole('img', { name: 'In progress' })).toHaveCount(1);
 
   const times = async () => {
-    const reply = await page.request.post('/api/sync', {
-      headers: { origin: new URL(baseURL ?? 'http://localhost').origin },
-      data: { protocol: 2, cursor: 0, mutations: [], limit: 2000 },
-    });
-    const rows = (await reply.json()).pull.rows as {
+    const pulled = await deskOnServer(page);
+    const rows = pulled as {
       table: string;
       fields: Record<string, { v: unknown }>;
     }[];
@@ -773,24 +744,16 @@ test('a card is marked in progress from its detail: a small mark by its title, o
 });
 
 test.describe('moving a task and starring it', () => {
-  const origin = (baseURL?: string) => new URL(baseURL ?? 'http://localhost').origin;
-
   /** How many checklist items the server holds for a card: they stay with it when it moves, and have no list of their own. */
   async function itemsOnServer(page: Page, baseURL: string | undefined, cardId: string) {
-    const reply = await page.request.post('/api/sync', {
-      headers: { origin: origin(baseURL) },
-      data: { protocol: 2, cursor: 0, mutations: [], limit: 2000 },
-    });
-    const rows = (await reply.json()).pull.rows as { table: string; cardId?: string }[];
+    const pulled = await deskOnServer(page);
+    const rows = pulled as { table: string; cardId?: string }[];
     return rows.filter((r) => r.table === 'desk_check' && r.cardId === cardId).length;
   }
 
   async function tasksOnServer(page: Page, baseURL: string | undefined, wanted: string[]) {
-    const reply = await page.request.post('/api/sync', {
-      headers: { origin: origin(baseURL) },
-      data: { protocol: 2, cursor: 0, mutations: [], limit: 2000 },
-    });
-    const rows = (await reply.json()).pull.rows as {
+    const pulled = await deskOnServer(page);
+    const rows = pulled as {
       table: string;
       id: string;
       listId?: string;

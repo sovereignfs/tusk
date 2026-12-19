@@ -38,10 +38,13 @@ const SECURITY_PORT = PORTS.security;
  */
 const SOVEREIGN_PORT = PORTS.sovereign;
 const BOTH_PORT = PORTS.both;
+const SHARING_PORT = PORTS.sharing;
 const CORE = {
-  TUSK_CORE_URL: `http://localhost:${PORTS.coreAuth}/api/auth`,
+  TUSK_CORE_URL: `http://localhost:${PORTS.coreAuth}`,
   TUSK_CORE_CLIENT_ID: 'tusk-e2e-client',
   TUSK_CORE_CLIENT_SECRET: 'tusk-e2e-secret',
+  // Suite mode seals each person's refresh token from core: a key for these throwaway instances only.
+  TUSK_ENCRYPTION_KEY: 'c0e2c0e2c0e2c0e2c0e2c0e2c0e2c0e2c0e2c0e2c0e2c0e2c0e2c0e2c0e2c0e2',
 };
 const SECRET = 'e2e-only-secret-not-for-anything-real-0123456789';
 // Playwright loads this file again in every worker: the first load makes the directory and the others, which inherit the variable, use it.
@@ -109,7 +112,7 @@ export default defineConfig({
         ...BLANK,
         ...database,
         TUSK_URL: `http://localhost:${PORT}`,
-        TUSK_AUTH_LOCAL: '1',
+        TUSK_AUTH_LOCAL: 'true',
         TUSK_AUTH_SECRET: SECRET,
         TUSK_AUTH_SIGNUP: 'closed',
         // A key, so that a repository can be connected, and a GitHub that is on this machine: for this throwaway instance only.
@@ -127,7 +130,7 @@ export default defineConfig({
         TUSK_DB_DIALECT: 'sqlite',
         TUSK_SQLITE_URL: `file:${own('keys')}`,
         TUSK_URL: `http://localhost:${KEYS_PORT}`,
-        TUSK_AUTH_LOCAL: '1',
+        TUSK_AUTH_LOCAL: 'true',
         TUSK_AUTH_SECRET: SECRET,
         TUSK_AUTH_SIGNUP: 'closed',
       } as Record<string, string>,
@@ -142,7 +145,7 @@ export default defineConfig({
         TUSK_DB_DIALECT: 'sqlite',
         TUSK_SQLITE_URL: `file:${own('security')}`,
         TUSK_URL: `http://localhost:${SECURITY_PORT}`,
-        TUSK_AUTH_LOCAL: '1',
+        TUSK_AUTH_LOCAL: 'true',
         TUSK_AUTH_SECRET: SECRET,
         TUSK_AUTH_SIGNUP: 'closed',
       } as Record<string, string>,
@@ -172,10 +175,26 @@ export default defineConfig({
         TUSK_DB_DIALECT: 'sqlite',
         TUSK_SQLITE_URL: `file:${own('both')}`,
         TUSK_URL: `http://localhost:${BOTH_PORT}`,
-        TUSK_AUTH_LOCAL: '1',
+        TUSK_AUTH_LOCAL: 'true',
         TUSK_AUTH_SECRET: SECRET,
         TUSK_AUTH_SIGNUP: 'open',
         ...CORE,
+      } as Record<string, string>,
+    },
+    {
+      // Standalone with sign-up open: two people of its own share a workspace, and keys are handed on through Tusk's vault (RFC 0001 amendment 2).
+      command: `node scripts/serve-standalone.mjs ${SHARING_PORT}`,
+      url: `http://localhost:${SHARING_PORT}/api/health`,
+      timeout: 90_000,
+      reuseExistingServer: false,
+      env: {
+        ...BLANK,
+        TUSK_DB_DIALECT: 'sqlite',
+        TUSK_SQLITE_URL: `file:${own('sharing')}`,
+        TUSK_URL: `http://localhost:${SHARING_PORT}`,
+        TUSK_AUTH_LOCAL: 'true',
+        TUSK_AUTH_SECRET: SECRET,
+        TUSK_AUTH_SIGNUP: 'open',
       } as Record<string, string>,
     },
   ],

@@ -19,12 +19,12 @@ export async function start(): Promise<void> {
     for (const problem of result.problems) console.error(`  - ${problem}`);
     process.exit(1);
   }
-
-  // The operator key (DESIGN.md §9.5): content is sealed with it from the first request, so it is set before anything can read or write.
-  if (result.config.operatorEncryption) {
-    const { operatorOf } = await import('./src/crypto/operator');
-    const { configureOperator } = await import('./src/workspaces/content');
-    configureOperator(operatorOf(result.config));
+  const ignored = result.config.auth?.localIgnored;
+  if (ignored) {
+    // Once, at start-up: an instance with both ways in runs in suite mode (RFC 0001 §1). Names only, never a value.
+    console.warn(
+      `Tusk signs people in through Sovereign only: a core is set, so Tusk's own accounts are off. Remove ${ignored.join(', ')}.`,
+    );
   }
 
   try {
@@ -35,15 +35,10 @@ export async function start(): Promise<void> {
     const { assertKeys, rotateCredentials } = await import('./src/crypto/store');
     await assertKeys(stores.app, result.config.encryption);
     if (result.config.encryption) await rotateCredentials(stores.app, result.config.encryption);
-    // The operator key (DESIGN.md §9.5): what is stored must agree with the mode and the keys, or the server stops and says where. Nothing is converted here;
-    // `tools/encrypt-data.mjs` does that, explicitly. Content sealed under the previous key is wrapped under the current one, as credentials are.
-    const { assertOperatorState, rotateContent } = await import('./src/crypto/operator-data');
-    await assertOperatorState(stores.app, {
-      operator: result.config.operatorEncryption,
-      ring: result.config.encryption,
-    });
-    if (result.config.operatorEncryption && result.config.encryption)
-      await rotateContent(stores.app, result.config.encryption, (line) => console.info(line));
+    // The operator key and age keys are gone (RFC 0001 amendment 3, task 20.6): a database that still holds data sealed under either stops the server,
+    // saying what to do, and is left as it was for the version before to read.
+    const { assertNoOldEncryption } = await import('./src/db/old-encryption');
+    await assertNoOldEncryption(stores.app);
   } catch (error) {
     console.error('Tusk cannot start, because its database is not usable:');
     console.error(`  - ${error instanceof Error ? error.message : String(error)}`);

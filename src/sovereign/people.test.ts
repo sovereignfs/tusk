@@ -9,14 +9,15 @@ import { putCredential } from '../crypto/store';
 import type { Database } from '../db/client';
 import { dbAll } from '../db/exec';
 import * as sqliteSchema from '../db/schema/sqlite';
-import { testTarget } from '../db/test-support';
+import { AUTH_TABLES, LEGACY_AUTH_TABLES, testTarget } from '../db/test-support';
 import { RateLimiter } from '../limits/rate';
 import { purge } from '../sync/purge';
 import { applyMutation } from '../sync/apply';
 import { card, check, list, openStoreBesideAuth, mutation, series } from '../sync/test-support';
-import { sealText } from '../workspaces/content';
+
 import type { Op } from '../workspaces/format';
 import { applyOp } from '../workspaces/apply';
+import { vaultOf } from '../appkey/server/vault';
 import { deletePerson } from './people';
 import { leaveAllWorkspaces, previewLeaving } from '../workspaces/person';
 import { tablesOf } from '../workspaces/tables';
@@ -47,12 +48,9 @@ const GOES = [
   'board_member',
   'card_assignee',
   'notice',
-  'user',
-  'two_factor',
-  'passkey',
-  'session',
-  'account',
-  'verification',
+  'content_key',
+  'content_grant',
+  'content_link',
 ];
 /** Tables of shared work: their rows stay when the person goes (they name who made them by an id that no longer answers to a name), unless the whole workspace goes. */
 const STAYS = [
@@ -68,7 +66,34 @@ const STAYS = [
   'publication',
 ];
 /** Tables that are about something else than a person. */
-const NOT_A_PERSON = ['rate_limit'];
+const NOT_A_PERSON: string[] = [];
+
+/** The auth store's tables, `@sovereignfs/auth`'s since the move, and what deleting a person does to each. */
+const DECIDED_AUTH: Record<string, string> = {
+  users: 'deleted',
+  sessions: 'deleted',
+  accounts: 'deleted',
+  verifications: 'deleted, found by the address',
+  two_factors: 'deleted',
+  passkeys: 'deleted',
+  sv_key_secrets: 'a session’s, deleted with the account’s sessions',
+  sv_core_sign_ins: 'a session’s, deleted with the account’s sessions',
+  sv_legacy_passwords: 'deleted',
+  rate_limits:
+    'keyed by address or by a hash of it, not by person, and swept when its window is over: not an account’s',
+  sv_core_notices: 'core’s notices by their jti, kept until they expire: no person’s',
+  sv_sessions: 'sign-ins through core still pending, which run out: no account’s yet',
+  sv_tokens: 'a person’s refresh token from core, by their sub: deleted',
+  sv_key_apps: 'a person’s keys for Tusk in its vault (RFC 0001 §3.1): deleted',
+  sv_key_settings: 'the vault’s settings, its id the salt of the sign-in value: no person’s',
+  sv_key_accounts: 'a person’s keys in Tusk’s vault: deleted',
+  sv_key_wraps: 'the ways in to a person’s keys in Tusk’s vault: deleted',
+  sv_auth_adoption: 'the record of the move: no person’s',
+  sv_auth_migrations: 'a migration history: no person’s',
+  sv_core_sign_in_migrations: 'a migration history: no person’s',
+  tusk_sdk_store_migrations: 'a migration history: no person’s',
+  sv_key_migrations: 'a migration history: no person’s',
+};
 
 let t: TwoAccounts;
 let database: Database;
@@ -84,7 +109,7 @@ afterAll(async () => {
 
 const NOW = 1_800_000_000_000;
 const id = () => crypto.randomUUID();
-const directory = () => authDirectory(t.auth.database);
+const directory = () => authDirectory(t.auth.store);
 
 async function run(accountId: string, op: Op) {
   const result = await applyOp(database, accountId, { opId: id(), ...op } as never, {
@@ -120,11 +145,20 @@ const authCount = async (table: string, where: string): Promise<number> =>
 const authTime = (ms: number): Date | number =>
   t.auth.database.dialect === 'postgres' ? new Date(ms) : ms;
 
+describe(`the auth store's tables (${leg})`, () => {
+  it('are each decided', () => {
+    expect([...AUTH_TABLES].sort()).toEqual(Object.keys(DECIDED_AUTH).sort());
+  });
+});
+
 describe(`the tables (${leg})`, () => {
   it('are each decided: they go with the person, they stay as shared work, or they are not about a person', () => {
+    // The app store's; the frozen auth schema in it is the store before the move, whose tables the package's replaced.
+    const legacy = new Set(LEGACY_AUTH_TABLES);
     const names = Object.values(sqliteSchema)
       .filter((each) => is(each, SQLiteTable))
-      .map((each) => getTableConfig(each as SQLiteTable).name);
+      .map((each) => getTableConfig(each as SQLiteTable).name)
+      .filter((name) => !legacy.has(name));
     expect(names.length).toBeGreaterThan(20);
     const decided = new Set([...GOES, ...STAYS, ...NOT_A_PERSON]);
     expect(
@@ -185,7 +219,7 @@ describe(`deleting a person (${leg})`, () => {
     }
     await dbAll(
       t.auth.database,
-      sql`INSERT INTO ${sql.raw(authTable('verification'))} (id, identifier, value, expires_at, created_at, updated_at) VALUES (${id()}, ${t.ada.email}, 'x', ${authTime(NOW)}, ${authTime(NOW)}, ${authTime(NOW)}) RETURNING id`,
+      sql`INSERT INTO ${sql.raw(authTable('verifications'))} (id, identifier, value, expires_at, created_at, updated_at) VALUES (${id()}, ${t.ada.email}, 'x', ${authTime(NOW)}, ${authTime(NOW)}, ${authTime(NOW)}) RETURNING id`,
     );
 
     for (const [table, columns, values] of [
@@ -199,14 +233,47 @@ describe(`deleting a person (${leg})`, () => {
       await dbAll(
         t.auth.database,
         sql.raw(
-          `INSERT INTO ${authTable(table === 'passkey' ? 'passkey' : 'two_factor')} (${columns}) VALUES (${values}) RETURNING id`,
+          `INSERT INTO ${authTable(table === 'passkey' ? 'passkeys' : 'two_factors')} (${columns}) VALUES (${values}) RETURNING id`,
         ),
       );
+
+    // Each signed in through core once: a Sovereign identity, and the refresh token kept for it (sealed; any text will do here).
+    for (const who of [ada, grace]) {
+      await dbAll(
+        t.auth.database,
+        sql`INSERT INTO ${sql.raw(authTable('accounts'))} (id, account_id, provider_id, user_id, created_at, updated_at) VALUES (${id()}, ${`sub-${who}`}, 'sovereign', ${who}, ${authTime(NOW)}, ${authTime(NOW)}) RETURNING id`,
+      );
+      await dbAll(
+        t.auth.database,
+        sql`INSERT INTO ${sql.raw(authTable('sv_tokens'))} (sub, sealed, fingerprint) VALUES (${`sub-${who}`}, 'sealed', 'f') RETURNING sub`,
+      );
+    }
+
+    // Keys in Tusk's vault (RFC 0001 §3.1), for both: the account, a way in and the keys for Tusk. Records the vault would take, not real keys.
+    const vault = vaultOf(t.auth.store);
+    const b64 = () => randomBytes(32).toString('base64url');
+    for (const who of [ada, grace]) {
+      await vault.setUp(
+        who,
+        { suite: 1, unlockSalt: b64(), signingPublic: b64(), signingPrivate: '{"w":"x"}' },
+        [{ way: 'password', id: 'password', record: '{"w":"x"}' }],
+      );
+      await vault.putApp(who, {
+        clientId: 'tusk',
+        appKey: '{"w":"x"}',
+        identity: '{"w":"x"}',
+        signature: randomBytes(64).toString('base64url'),
+      });
+    }
 
     // Shared work. W1: Ada alone owns it, Grace is in it. W2: Ada alone is in it. W3: Grace's, with Ada a member.
     const [w1, w2, w3] = [id(), id(), id()];
     const [b1, b2, b3] = [id(), id(), id()];
-    await run(ada, { op: 'workspace.create', id: w1, name: 'Ada and Grace' });
+    await run(ada, {
+      op: 'workspace.create',
+      id: w1,
+      name: 'Ada and Grace',
+    });
     await run(ada, { op: 'member.add', workspaceId: w1, email: t.grace.email });
     await run(ada, {
       op: 'board.create',
@@ -215,7 +282,11 @@ describe(`deleting a person (${leg})`, () => {
       name: 'Shared board',
       color: '#2563eb',
     });
-    await run(ada, { op: 'workspace.create', id: w2, name: 'Only Ada' });
+    await run(ada, {
+      op: 'workspace.create',
+      id: w2,
+      name: 'Only Ada',
+    });
     await run(ada, {
       op: 'board.create',
       id: b2,
@@ -223,7 +294,11 @@ describe(`deleting a person (${leg})`, () => {
       name: 'Private board',
       color: '#16a34a',
     });
-    await run(grace, { op: 'workspace.create', id: w3, name: 'Grace owns' });
+    await run(grace, {
+      op: 'workspace.create',
+      id: w3,
+      name: 'Grace owns',
+    });
     await run(grace, { op: 'member.add', workspaceId: w3, email: t.ada.email });
     await run(grace, {
       op: 'board.create',
@@ -274,11 +349,48 @@ describe(`deleting a person (${leg})`, () => {
     await run(ada, { op: 'item.add', id: id(), cardId: k1, title: 'An item', position: 'a0' });
     await run(ada, { op: 'board.publish', id: b1 });
 
+    // Each holds a record of the keys of what they made, as a sealed create keeps one (task 20.4): Ada of W1, B1 and W2, Grace of W3 and B3.
+    for (const [who, scope, scopeId] of [
+      [ada, 'workspace', w1],
+      [ada, 'board', b1],
+      [ada, 'workspace', w2],
+      [grace, 'workspace', w3],
+      [grace, 'board', b3],
+    ] as const)
+      await dbAll(
+        database,
+        sql`INSERT INTO ${tablesOf(database).contentKey} (scope, scope_id, account_id, epoch, record, created_at, updated_at)
+            VALUES (${scope}, ${scopeId}, ${who}, 1, ${`rec_${'A'.repeat(40)}`}, ${NOW}, ${NOW}) RETURNING account_id`,
+      );
+    // Keys waiting to be handed on (task 20.4 slice (c)): to Ada and from her, by core and by link, and one of Grace's to someone else, which stays.
+    const someone = crypto.randomUUID();
+    const { contentGrant, contentLink } = tablesOf(database);
+    for (const [to, from, scopeId] of [
+      [ada, grace, w3],
+      [grace, ada, w1],
+      [someone, grace, w3],
+    ] as const)
+      await dbAll(
+        database,
+        sql`INSERT INTO ${contentGrant} (scope, scope_id, account_id, from_account_id, epoch, record, created_at)
+            VALUES ('workspace', ${scopeId}, ${to}, ${from}, 1, ${`rec_${'A'.repeat(40)}`}, ${NOW}) RETURNING account_id`,
+      );
+    for (const [to, by, scopeId] of [
+      [ada, grace, w3],
+      [grace, ada, w1],
+      [someone, grace, w3],
+    ] as const)
+      await dbAll(
+        database,
+        sql`INSERT INTO ${contentLink} (token_hash, scope, scope_id, account_id, created_by, epoch, record, expires_at, created_at)
+            VALUES (${crypto.randomUUID()}, 'workspace', ${scopeId}, ${to}, ${by}, 1, ${`rec_${'A'.repeat(40)}`}, ${NOW + 1}, ${NOW}) RETURNING token_hash`,
+      );
     const before = {
       graceDesk: await count('desk_list', `owner_id = '${grace}'`),
       graceCredential: await count('credential', `account_id = '${grace}'`),
       graceBuckets: await count('rate_bucket', `"key" = 'ops:${grace}'`),
     };
+    expect(await count('content_key', `account_id = '${ada}'`)).toBe(3);
     expect(await count('notice', `account_id = '${ada}' OR actor_id = '${ada}'`)).toBeGreaterThan(
       0,
     );
@@ -289,7 +401,7 @@ describe(`deleting a person (${leg})`, () => {
       ['Only Ada', null],
     ]);
 
-    const deps = { database, authDatabase: t.auth.database, now: () => NOW + 31 * 86_400_000 };
+    const deps = { database, authDatabase: t.auth.store, now: () => NOW + 31 * 86_400_000 };
     const done = await deletePerson(deps, ada);
     expect(done).toMatchObject({ workspacesPassed: 1, workspacesDeleted: 1 });
     // Run again: nothing is left to do, and nothing goes wrong.
@@ -317,17 +429,28 @@ describe(`deleting a person (${leg})`, () => {
       ['board_member', `account_id = '${ada}'`],
       ['card_assignee', `account_id = '${ada}'`],
       ['notice', `account_id = '${ada}' OR actor_id = '${ada}'`],
+      ['content_key', `account_id = '${ada}'`],
+      // W2 was Ada's alone, and went with her: so did every record of its keys.
+      ['content_key', `scope_id = '${w2}'`],
+      ['content_grant', `account_id = '${ada}' OR from_account_id = '${ada}'`],
+      ['content_link', `account_id = '${ada}' OR created_by = '${ada}'`],
     ] as const)
       expect(await count(table, where), table).toBe(0);
     for (const [table, where] of [
-      ['user', `id = '${ada}'`],
-      ['session', `user_id = '${ada}'`],
-      ['account', `user_id = '${ada}'`],
-      ['verification', `identifier = '${t.ada.email}'`],
-      ['two_factor', `user_id = '${ada}'`],
-      ['passkey', `user_id = '${ada}'`],
+      ['users', `id = '${ada}'`],
+      ['sessions', `user_id = '${ada}'`],
+      ['accounts', `user_id = '${ada}'`],
+      ['verifications', `identifier = '${t.ada.email}'`],
+      ['two_factors', `user_id = '${ada}'`],
+      ['passkeys', `user_id = '${ada}'`],
+      ['sv_tokens', `sub = 'sub-${ada}'`],
     ] as const)
       expect(await authCount(table, where), table).toBe(0);
+    // Her keys are gone from the vault, every way in with them; Grace's are where they were.
+    expect(await vault.read(ada)).toEqual({ sub: ada, waysIn: [] });
+    expect(await vault.app(ada, 'tusk')).toBeUndefined();
+    expect((await vault.read(grace)).account).toBeDefined();
+    expect(await vault.app(grace, 'tusk')).toBeDefined();
 
     // The workspace she alone had with nobody else is gone with its boards and everything on them; the one she shared passed to Grace, who was told.
     expect(await count('workspace', `id = '${w2}'`)).toBe(0);
@@ -357,7 +480,7 @@ describe(`deleting a person (${leg})`, () => {
         `workspace_id = '${w3}' AND account_id = '${grace}' AND role = 'owner'`,
       ),
     ).toBe(1);
-    expect((await authDirectory(t.auth.database).profiles([ada])).size).toBe(0);
+    expect((await authDirectory(t.auth.store).profiles([ada])).size).toBe(0);
 
     // Grace is whole.
     expect(await count('desk_list', `owner_id = '${grace}'`)).toBe(before.graceDesk);
@@ -366,8 +489,12 @@ describe(`deleting a person (${leg})`, () => {
     expect(await count('backup_connection', `account_id = '${grace}'`)).toBe(1);
     expect(await count('push_subscription', `account_id = '${grace}'`)).toBe(1);
     expect(await count('reminder_slot', `account_id = '${grace}'`)).toBe(1);
-    expect(await authCount('user', `id = '${grace}'`)).toBe(1);
-    expect(await authCount('session', `user_id = '${grace}'`)).toBeGreaterThan(0);
+    expect(await count('content_key', `account_id = '${grace}'`)).toBe(2);
+    expect(await count('content_grant', `from_account_id = '${grace}'`)).toBe(1);
+    expect(await count('content_link', `created_by = '${grace}'`)).toBe(1);
+    expect(await authCount('users', `id = '${grace}'`)).toBe(1);
+    expect(await authCount('sessions', `user_id = '${grace}'`)).toBeGreaterThan(0);
+    expect(await authCount('sv_tokens', `sub = 'sub-${grace}'`)).toBe(1);
   });
 
   it('hands a workspace to the member who has been in it longest, and tells only them', async () => {
@@ -376,7 +503,7 @@ describe(`deleting a person (${leg})`, () => {
     const m = tablesOf(database);
     await dbAll(
       database,
-      sql`INSERT INTO ${m.workspace} (id, name, created_by, created_at, updated_at) VALUES (${w}, ${sealText('workspace', w, 'name', 'Handed on')}, ${owner}, 1, 1) RETURNING id`,
+      sql`INSERT INTO ${m.workspace} (id, name, created_by, created_at, updated_at) VALUES (${w}, ${'Handed on'}, ${owner}, 1, 1) RETURNING id`,
     );
     for (const [who, role, at] of [
       [owner, 'owner', 1],

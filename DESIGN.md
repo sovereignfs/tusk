@@ -129,7 +129,7 @@ it carries into the Desk; §5.2 says what changes.
 | **Series**             | A repeating rule on the Desk, and the occurrences made from it (§12)                                                                        |
 | **Change, mutation**   | One write to one row of the Desk, and a set of them made by one action (§8.2)                                                               |
 | **Operation**          | One write to a workspace, as the browser sends it to the server (§7.3)                                                                      |
-| **Personal key**       | An age key a person holds, which makes their Desk unreadable to the server (§9)                                                             |
+| **Desk key**           | The key under which a person's Desk lists' keys are wrapped, kept by the server under their app key and by their devices (§9.1)             |
 | **Backup**             | One file committed to the connected repository (§21)                                                                                        |
 
 User-facing text says "card", "list", "board" and "workspace", never "item" or "task" for a card; "app", never "client" or "plugin". The checklist's
@@ -187,7 +187,7 @@ As Fjord Web's. `app/` for routes, and `src/` for everything else, with tests be
 | `src/workspaces/`                                     | The operations (shared format and validators), the server's apply and reads, activity and the Inbox's notices     |
 | `src/boards/`                                         | The browser's board state: loading, optimistic operations, freshness (§14.7)                                      |
 | `src/publish/`                                        | Published boards (§14.6)                                                                                          |
-| `src/crypto/`                                         | Credentials at rest (§21.2) and the operator-key mode (§9.5), on the server                                       |
+| `src/crypto/`                                         | Credentials at rest (§21.2), on the server                                                                        |
 | `src/cipher/`                                         | Personal keys, list keys and the field cipher, in the browser (§9)                                                |
 | `src/keys/`                                           | The page's keyboard (§17.8)                                                                                       |
 | `src/recurrence.ts`, `src/time.ts`, `src/position.ts` | The pure rules                                                                                                    |
@@ -224,30 +224,42 @@ What was built as Tasks becomes the Desk, and the app is renamed. The roadmap's 
 
 ## 6. Authentication
 
-**Identical to Fjord Web's §6, and read that for the detail.** The flows, the rules and the tests are the same; this section records what it means here,
-with `TUSK_` for `FJORD_`.
+**The suite's sign-in, in two modes that never mix** ([RFC 0001](docs/rfcs/0001-the-suites-sign-in-and-encryption.md) §1, as Shopper has it). Built on
+**`@sovereignfs/auth`** (since 0.6.0; `sovereign`'s auth.md): better-auth on the package's preset, in a store of its own (§23), opened again in the
+package's shape (`src/auth/store.ts`) and moved onto the package's tables at every start (`src/auth/migrate.ts`). The mode is decided by the settings,
+once, at start-up (`src/auth/config.ts`):
 
-Built on **better-auth 1.7**, in a store of its own (§23), with its own migrations. Which methods are offered is set by the environment, so an instance
-can run either or both:
+| Mode                                                                                            | Who signs in, and how                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Suite mode** (`TUSK_CORE_URL`, `TUSK_CORE_CLIENT_ID`, `TUSK_CORE_CLIENT_SECRET`, all or none) | Everyone, through core: the package's `./core` on the SDK's steps, authorization code with PKCE S256. `TUSK_CORE_URL` is the instance's own address, with no path. Redirect address `<TUSK_URL>/api/auth/callback/sovereign`; scopes `openid profile email keys offline_access` (`keys` given by core to an app with a key return address; `offline_access` a refresh token, kept sealed under `TUSK_ENCRYPTION_KEY`, which suite mode therefore needs, so that the server can ask core for people's keys to hand a workspace's on) |
+| **Standalone mode** (no core; `TUSK_AUTH_LOCAL`, `true` by default)                             | Everyone, with Tusk's own accounts: email and password, passkeys, and an authenticator app with ten backup codes, on the design system's forms (`SignInForm`, `SignUpForm`), as core's and Shopper's                                                                                                                                                                                                                                                                                                                                |
 
-| Method        | Enabled by                                                                     | What                                                                                                                                                                                                                                 |
-| ------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Local**     | `TUSK_AUTH_LOCAL=1`                                                            | Email and password, passkeys, and an authenticator app with ten backup codes. Off means off: `/sign-in`, `/sign-up` and `/api/auth` answer 404                                                                                       |
-| **Sovereign** | `TUSK_CORE_URL`, `TUSK_CORE_CLIENT_ID`, `TUSK_CORE_CLIENT_SECRET`, all or none | OIDC against a core, through `genericOAuth`: authorization code with PKCE S256, the ID token verified against the keys discovery points to. Redirect address `<TUSK_URL>/api/auth/callback/sovereign`; scopes `openid profile email` |
-
+- **In suite mode `/sign-in` and `/sign-up` render nothing of their own** (`src/auth/suite.ts`, `suite-page.tsx`): someone with a session goes to
+  `returnTo` (a path on Tusk, `/` otherwise); anyone else is sent at once to `/api/auth/sign-in/sovereign`, and `/sign-up` asks core for `prompt=create`,
+  core's sign-up. A return from core with `?error=` is shown once, with _Try again_, and never sent back by itself, so a failure there cannot loop. The other
+  pages of Tusk's own accounts (`/forgot-password`, `/reset-password`) and their routes answer 404.
+- **An instance set up with both is in suite mode,** and says once at start-up which settings it ignores. An account made with a password before a core was
+  set cannot sign in there, and none is ever matched to a Sovereign login by its address (`account_not_linked`); moving an instance between the modes is
+  not supported, and people export first and import after (RFC 0001, settled 1). **Nothing links an account of Tusk's own to core:** the package's route and
+  better-auth's link and unlink are off.
+- **`TUSK_AUTH_LOCAL` is the contract's boolean,** exactly `true` or `false` (`contracts/env.md`); `1` and `0` stop the server. An instance with neither way in
+  does not start (auth.md §5).
+- **The server never receives a password.** The page derives a sign-in value from it, the address and the instance's vault id (`/api/sign-in-salt`), and
+  checks the length itself; changing it, the authenticator app's steps and deleting the account send sign-in values too. A password stored before 0.6.0 (a
+  hash of the password itself) moves at its next sign-in, for 90 days.
 - **The server refuses to start on a setting that is wrong:** a short `TUSK_AUTH_SECRET`, a non-https `TUSK_URL` (localhost aside), a partial set of
-  `TUSK_CORE_*`, an SMTP host with no sender.
-- **Who may sign up** is `TUSK_AUTH_SIGNUP`: `closed`, where the first account is made and then sign-up is refused, by the server; or `open`. Unset, it is `closed`, or `open` when a Sovereign core is the only way in, since the core then decides who may sign in.
-  One policy for both methods, in the user-creation hook. An instance sets `open`, since there the instance decides who may sign in. With sign-up
-  closed, the people a self-hoster wants in their workspaces are made by opening it for a while; invitations are phase 2 (§25.5).
-- **Email is optional.** With `TUSK_SMTP_*`, an address must be verified before first sign-in and a forgotten password is reset by a single-use link.
-  Without it, sign-up is immediate and no screen offers a reset.
+  `TUSK_CORE_*`, a `TUSK_AUTH_LOCAL` that is not `true` or `false`, an SMTP host with no sender.
+- **Who may sign up** in standalone mode is `TUSK_AUTH_SIGNUP`: `closed` (the default), where the first account is made and then sign-up is refused, by the
+  server; or `open`. In suite mode whoever core signs in gets an account, since the core decides who may sign in. The policy is in the user-creation hook.
+  With sign-up closed, the people a self-hoster wants in their workspaces are made by opening it for a while; invitations are phase 2 (§25.5).
+- **Email is optional,** and standalone mode's. With `TUSK_SMTP_*`, an address must be verified before first sign-in and a forgotten password is reset by a
+  single-use link. Without it, sign-up is immediate and no screen offers a reset.
 - **A Sovereign account is identity, not authorization.** Identity is its `sub`, stored as the better-auth account id. `email` and `name` are copied
   when the account is made and not overwritten after.
-- **No implicit linking.** A Sovereign login whose email is a local account's is refused, until the person links the two from a signed-in session, and
-  only when the addresses match. Unlinking can never remove an account's last way to sign in.
-- **Signing out is local.** Ending a Tusk session does not end the Sovereign one.
-- **Two-factor is the password's.** A person with Tusk two-factor who links Sovereign is not asked for the Tusk code when signing in through it.
+- **A session through core follows core's.** It is checked against core every hour, and signing out of it goes through core, which decides whether it
+  ends core's session too. A notice that names one core session ends only the sessions that came from it.
+- **The second step needs a confirmed address**, which an instance without mail cannot confirm: there, Settings says so instead of offering it.
+- **Settings, Security** shows the password, the authenticator app and passkeys in standalone mode, and in suite mode says that Sovereign has them.
 - **Tested the same way:** auth flows over real requests through `auth.handler` on all three databases, a strict fake Sovereign, a recording of a real
   instance's discovery document, and every security behaviour seen to fail with it switched off.
 
@@ -292,7 +304,7 @@ This closes the tasks plugin's most serious flaw. There, an action took `(taskId
 - **A route that changes something checks `Origin`** against `TUSK_URL`.
 - **Input is parsed at the edge.** Shared validators run in the browser before a change is queued or an operation sent, and on the server for what it
   can read: a title is 1 to 500 characters, a description up to 20,000, a comment up to 10,000, a name up to 100, ids are UUIDs, a date is a real date,
-  a time is `HH:MM`, a colour is `#rrggbb`, a rule passes §12.2. On a Desk with a personal key the server can check only structure and size (§9.4).
+  a time is `HH:MM`, a colour is `#rrggbb`, a rule passes §12.2. On a sealed Desk (every Desk, §9) the server can check only structure and size (§9.4).
 - **Anything an operation points at must be the board's or the workspace's too:** a list a card moves to, a label put on a card, an assignee (a member
   of the board), a board a card moves to.
 
@@ -448,53 +460,57 @@ applied-mutation records go after 90 days. A device whose cursor is older than t
 
 ## 9. Encryption
 
-Two modes, mutually exclusive. By default neither is on, and everything is stored as plain text.
+**Being replaced** by the suite's encryption ([RFC 0001](docs/rfcs/0001-the-suites-sign-in-and-encryption.md)), task by task (epic 20). **The Desk is
+done** (20.2, 20.3): every Desk is sealed under keys the server never holds. **A new workspace or board is sealed too** (20.4, 20.5), under keys only
+the people who read it hold; one made plain before is still read by the server until it is exported and imported (§9.5, task 20.6).
 
-|                  | Personal key                                                       | Operator key                                |
-| ---------------- | ------------------------------------------------------------------ | ------------------------------------------- |
-| Chosen by        | Each person, opt-in                                                | The operator, by `.env`                     |
-| Covers           | **That person's Desk only**                                        | Everything: the Desk and every workspace    |
-| Who can read it  | Only that person's devices                                         | The server, and so the operator             |
-| Protects against | Reading the database, dumps and backups, including by the operator | A stolen database or dump, not the operator |
-| When it is on    | Other people on the server are unaffected                          | Personal keys are not offered to anyone     |
+|                  | The Desk (every account)                                           | A new workspace or board         | One made plain before 20.5      |
+| ---------------- | ------------------------------------------------------------------ | -------------------------------- | ------------------------------- |
+| Sealed by        | The person's browser, always                                       | The browser of whoever writes it | Nobody                          |
+| Who can read it  | Only that person's devices                                         | Only its readers' devices        | The server, and so the operator |
+| Protects against | Reading the database, dumps and backups, including by the operator | The same, for everyone not on it | Nothing                         |
 
-**Shared data cannot be under one person's key.** A board is read by everyone on it, its activity and notices are written by the server, and a
-published board is rendered by the server, so the server reads what is on boards. Settings and the sign-up offer say so in a sentence: "Your Desk can be
-yours alone. Boards are shared, and the server can read them." Keys for a board, wrapped for each member, are a phase 3 candidate at most.
+Settings says so in a sentence: "Only you can read your Desk, and only the people on a board can read it. A board made before this version can still be
+read by the server until it moves. Not yet audited."
 
-### 9.1 Choosing a personal key
+### 9.1 The keys
 
-After registering or first signing in, a person is offered it, and can skip. If they skip, their Desk is plain text, and Settings > Data can turn it on
-later (§9.3). It is one way: to go back, they export and start a new account.
+- **The app key** (20.2, `src/appkey/`): one per account, from Tusk's own vault standalone (the SDK's `AppVault` in the auth store, opened in the page
+  with the password the person signs in with, a recovery kit shown once) or from core's key release in suite mode (`/keys/return`, the manifest's
+  `encryption`). It opens only with the server's help (the session's key secret, sdk §9.3), and is forgotten at sign-out. A page whose key is not open
+  shows `LockedState` and asks for it; the screens never wait for it.
+- **The Desk key** (20.3, `src/cipher/desk-key.ts`): one per account, 32 random bytes made by the first device that opens the app key, kept by the
+  server **wrapped under the app key** (`account_settings.desk_key`, set once) and by each device as a browser key that cannot be read back, in IndexedDB,
+  until sign-out (`src/cipher/vault.ts`). It is there so that **the Desk opens offline** (§8): the app key cannot, and a device that has the Desk key
+  reads and writes its Desk, and makes lists, with no network. A new device gets it by opening the app key, so the person's password, their recovery kit
+  or Sovereign is what brings their Desk to a new device: there is no other key to save.
+- **A list key** per Desk list wraps nothing and encrypts fields; it is wrapped under the Desk key, bound to the list (`src/cipher/list-key.ts`).
 
-- **Create** makes an age identity in the browser, and makes them save it first: download the key file, and confirm they did. **Nobody can recover it.**
-  Losing the key and every device loses the Desk.
-- **Upload** takes an existing age identity, by file or by pasting. **The same key can be used across the suite:** a person's Fjord identity, for
-  example, is the same format.
-
-On a new device they give the key once, and it is remembered until sign-out. A person with no key to hand can still sign in, and sees boards and the
-Inbox; the Desk asks for the key.
+A person never chooses, sets up or saves any of these. A page with no Desk key and no app key open shows nothing of the Desk; boards and the Inbox are
+as they are.
 
 ### 9.2 How it works
 
-- **The age key wraps a data key per Desk list, and a list key encrypts fields** (the wrapped key is the list's own field `key`, plain because it is already sealed, so that it syncs, is purged and comes back with the list, §23.3) with AES-256-GCM, bound to the row and the field, so that the server
-  cannot move a value to another row or field unnoticed. age itself is used only for wrapping, since its overhead is too much per field.
-  `age-encryption` (BSD-3-Clause) does this in the browser.
+- **A list key encrypts fields** (the wrapped key is the list's own field `key`, plain because it is already sealed, so that it syncs, is purged and comes back with the list, §23.3) with AES-256-GCM, bound to the row and the field, so that the server
+  cannot move a value to another row or field unnoticed. Every key is wrapped with WebCrypto's AES-GCM, in the field cipher's form (`src/cipher/wrap.ts`).
 - **Encrypted:** all content. Titles, descriptions, checklist items, list names and colours, rules, dates, stars, start and completion times, and sort
   settings.
 - **Readable by the server:** ids, a card's list, a checklist item's card, positions, delete markers, sync counters, the size and timing of changes, and
   the account itself. So an operator can see how many cards someone has and when they change, and not what they say.
-- **Unlocking is once per device.** Keys are kept in IndexedDB as non-extractable browser keys where the platform supports that, until sign-out.
 
-### 9.3 Turning it on later
+### 9.3 Moving a Desk from before
 
-The browser re-encrypts everything on the Desk, in resumable batches through the ordinary sync path, with the account marked as moving. Once done, the
-server refuses plain Desk fields for that account. **What was already written elsewhere stays readable:** older database backups, and files committed
-to a backup repository before this. Settings says so at the time.
+Every move is made by a browser that has the Desk key, and never by the server (RFC 0001 §7):
+
+- **A plain Desk** (every Desk before 20.3) moves on its owner's first unlock: the browser re-encrypts everything, in resumable batches through the
+  ordinary sync path, with the account marked as moving. Once done, the server refuses plain Desk fields for that account. **What was already written
+  elsewhere stays readable:** older database backups, and files committed to a backup repository before this. Settings says so at the time.
+- **A Desk sealed with an age key of the person's own** (the opt-in of tasks 14.1 to 14.4) is not moved: age is no longer read (task 20.6). It is
+  exported with the version before and imported, and a database that still holds one does not start (§9.5).
 
 ### 9.4 What changes for an encrypted Desk
 
-| Thing                            | With a personal key                                                      |
+| Thing                            | On a sealed Desk                                                         |
 | -------------------------------- | ------------------------------------------------------------------------ |
 | Search, counts, recurrence       | Nothing: already in the browser                                          |
 | Server validation                | Structure and size only                                                  |
@@ -504,30 +520,19 @@ to a backup repository before this. Settings says so at the time.
 | Auto backup                      | The Desk's part of the file holds ciphertext and wrapped keys (§21.3)    |
 | The Planner, reminders (phase 2) | By times only (§25.2)                                                    |
 
-### 9.5 The operator key
+### 9.5 The operator key (removed)
 
-`TUSK_DB_ENCRYPTION=on`, with `TUSK_ENCRYPTION_KEY` (built, task 14.7).
+Until 0.6, `TUSK_DB_ENCRYPTION=on` had the server seal content with `TUSK_ENCRYPTION_KEY` (task 14.7). **It is gone** (task 20.6, RFC 0001 amendment 3):
+everything is sealed in browsers now. The setting stops the server at start-up, and so does a database that still holds a value sealed under that key, or a
+Desk sealed with an age key (`src/db/old-encryption.ts`); each says to export with the version before and import into this one, and changes nothing.
+`TUSK_ENCRYPTION_KEY` stays, for stored credentials and core's tokens (§21.2).
 
-- **It is server-side field encryption, not the database's own,** because PostgreSQL has no built-in equivalent and it must behave the same on all three
-  forms. Each content field is sealed with the same AES-GCM binding as §9.2, through `src/crypto/`, with rotation by `TUSK_ENCRYPTION_KEY_PREVIOUS`. On
-  the Desk that is each field of `fields`; on a workspace it is each content column: names, titles, descriptions, checklist items, comments, label names
-  and the details of activity and notices.
-- **What a query needs stays readable:** structure, positions, due dates (the Planner and reminders query them), archive and delete times, and colours.
-- **Personal keys are not offered,** and the sign-up page and docs say that the operator manages encryption and can read data.
-- **It never converts silently,** per Sovereign's rule. The server refuses to start if the setting conflicts with what is stored (the mode on with plain
-  content or with accounts that have a key of their own; off with sealed content; or content sealed under a key it was not given), naming where. Moving
-  existing data takes an explicit command shipped in the image, `node tools/encrypt-data.mjs status | seal | open`, which works in short batches and can be
-  run again. A new key is given beside the old one (`TUSK_ENCRYPTION_KEY_PREVIOUS`) and the server moves the content at start-up.
-- **One boundary.** On a workspace every content column is read and written through `src/workspaces/content.ts` and nowhere else, bound to its table, row and
-  column. A test asks the schema for its text columns and fails for one that is neither content nor structure, and another dumps every workspace table
-  after a run of operations and fails if anything written is in it. A sealed value is `t1.<key fingerprint>.<wrapped key>.<payload>`; the empty text and
-  `NULL` are not sealed, so that "has a description" is still a question the database can answer. A name that a statement sorted by is sorted by the server
-  after it is opened, since sealed names sort as ciphertext. On the Desk a stored field is `{ o }`, opened by pull and by the backup's read.
-- **Backup files are plain** (§21.3), since the server decrypts to make them.
+`src/workspaces/content.ts` still lists which of a workspace's text columns are content (sealed in the browser) and which are structure (readable), and a
+test asks the schema for its text columns and fails for one that is neither, so a new column is decided and not left plain by omission.
 
 ### 9.6 What this does not do
 
-A personal key protects what is stored. It does not protect against an operator who serves altered JavaScript that takes the key, since the browser runs
+The Desk's keys protect what is stored. They do not protect against an operator who serves altered JavaScript that takes them, since the browser runs
 what the server sends. This is true of every web app that encrypts in the browser, and the docs say so.
 
 ## 10. The Desk
@@ -764,12 +769,15 @@ A board's owners publish it from the Share dialog: it gets an address, `/p/<toke
 - **Read-only, and only the work:** its name and colour, its lists, and its cards with their titles, descriptions, labels, due dates and checklists.
   **No people:** no members, assignees, emails, comments or activity. A card opens to a read-only detail.
 - **The token is 32 random bytes,** in base64url. Unpublishing deletes it, and that address is gone for good; publishing again makes a new one.
-- **The page is rendered on the server,** with no script beyond the shell's, a strict policy, `noindex` by default, and a rate per address. It is always
-  the board as it is now, archived or not; a deleted board's address answers 404.
+- **The page is drawn on the server** as far as the server can read it, and **a sealed board is opened in the visitor's browser** with the secret after
+  `#` in the address (`/p/<token>#<secret>`), which no browser sends to a server (RFC 0001 §5). It has the app's policy, a script by nonce and nothing
+  else, `noindex`, and a rate per address. It is always the board as it is now, archived or not; a deleted board's address is not found.
 - **Published boards are listed** in the board's Share dialog and in Settings > Data, so a person can see what of theirs is public.
 
-**As built (task 17.5):** the page is a route handler making a whole HTML document (`app/p/[token]/route.ts`, `src/published/render.ts`), with a policy that allows no script and a real 404 for an address that is
-nothing. `readPublished` selects no person.
+**As built (task 17.5, then 20.5):** the page is `app/p/[token]/page.tsx` with `src/published/PublishedPage.tsx`, which opens a sealed board with
+`open.ts`; the publication keeps the board's keyring wrapped under the link's secret, and the secret sealed under the board's key
+(`src/cipher/publication.ts`). `readPublished` selects no person. An address that is nothing is the not-found page, answered with `noindex` and a 200,
+since the page streams behind the root loading state (task 17.5 had a real 404 from a route handler with no script).
 
 ### 14.7 Online, and still at once
 
@@ -1048,11 +1056,15 @@ Fully installable, on desktop and phone, modelled on Sovereign core (`apps/core/
   to steal, and what people write is rendered as text, never as HTML.) The page finds who is signed in **on the device** (`src/identity.ts`, kept by every
   signed-in page and removed at sign-out), makes the same composition the server's layout makes (`SignedInArea`), and chooses the screen from the address,
   since its own tree is not the address's. The Desk's screens read the working copy, so they need nothing more.
-- **Every other address with no network** is answered with a page the worker builds itself, saying that it needs a connection, with a link back to the
-  Desk and a policy that allows no script. **Nothing else is kept:** not a board, the Inbox, Settings, an API's answer or a page with a person's data.
+- **Every other address with no network** is answered with the same shell, which says that it needs a connection, with a link back to the Desk
+  (`OfflineApp`); before a shell is kept, the suite's own offline page says so, with a policy that allows no script. **Nothing else is kept:** not a
+  board, the Inbox, Settings, an API's answer or a page with a person's data.
 - **The worker keeps the build's own files** (the allow-list is `.next/static`, listed when `/sw.js` is served) as it installs, so that the shell can start
   with nothing fetched. The cache is named for the build, a new build is a new worker, and the old cache is removed when the new one activates; it does not
-  take over the pages that are open.
+  take over the pages that are open until one asks, which the registration does when the person chooses Reload on its notice.
+- **The manifest, the worker and its registration are the suite's** (`@sovereignfs/pwa`), with Tusk's cache name, files and shell. Background Sync,
+  Web Push and the wake are added after the package's text until the package's `sync` option and the push packages take them (Sovereign tasks 20.2
+  and 19.7).
 - **It also handles** Background Sync for the Desk (§8.3), and Push in phase 2. A new version activates at the next load, keeping the outbox.
 
 ### 17.10 What the plugins paid to learn
@@ -1108,14 +1120,14 @@ ones the phone will use, and the shell can swap its sidebar for the footer below
 One dialog, from the avatar menu, at `/account?section=`: over the page on a desktop and a full page on a phone, as Fjord's `/account` is
 (`app/@modal`).
 
-| Section           | What                                                                                                                                                                  |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Profile**       | Name, email, avatar. The name and avatar are what workspaces see                                                                                                      |
-| **Security**      | Password, two-factor, passkeys, linking Sovereign, signed-in devices, as Fjord's. An account that came through Sovereign has no password, two-factor or passkey parts |
-| **Preferences**   | Theme, first day of the week, how My workspaces are sorted                                                                                                            |
-| **Notifications** | Phase 1: what the Inbox tells you about, each on or off. Push and email are added in phase 2                                                                          |
-| **Data**          | Export and import (§20); backup (§21); encryption of the Desk (§9); published boards (§14.6); last synced; delete account (§22)                                       |
-| **Activity**      | What the person did across their boards, newest first, from §15.6, and when they last signed in on each device                                                        |
+| Section           | What                                                                                                                                            |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Profile**       | Name, email, avatar. The name and avatar are what workspaces see                                                                                |
+| **Security**      | Password, two-factor, passkeys and signed-in devices in standalone mode; in suite mode the devices, and a line that Sovereign has the rest (§6) |
+| **Preferences**   | Theme, first day of the week, how My workspaces are sorted                                                                                      |
+| **Notifications** | Phase 1: what the Inbox tells you about, each on or off. Push and email are added in phase 2                                                    |
+| **Data**          | Export and import (§20); backup (§21); encryption of the Desk (§9); published boards (§14.6); last synced; delete account (§22)                 |
+| **Activity**      | What the person did across their boards, newest first, from §15.6, and when they last signed in on each device                                  |
 
 Settings shows only what can work here: no encryption choice in operator-key mode, no backup without `TUSK_ENCRYPTION_KEY`, each with a sentence saying
 why. All of it needs a network.
@@ -1170,7 +1182,15 @@ One JSON file, from Settings > Data, or from a workspace's or board's menu, eith
 - **Everything of the scope,** done and archived included; not what was deleted, and no key, publication token, backup connection or credential.
 - **Written deterministically:** ordered by position and id, so that two exports of the same data differ only in `exportedAt`.
 - **The Desk is made and read in the browser,** from the local store and into it, so that it works the same on any encryption mode, with a warning if it
-  is encrypted. **Boards and workspaces are made on the server,** since that is where they are.
+  is encrypted. **Boards and workspaces are made on the server,** since that is where they are, and **opened in the browser before the file is saved**
+  (RFC 0001 §5): the server's part of a sealed workspace or board is sealed, with the exporter's own record of its keyring beside it (`keyRecord`), and
+  the browser opens it with the keys it holds or that record and the person's app key (`src/portability/open-file.ts`). A file in a person's hands is
+  plain and holds no record; one with anything this device cannot open yet is not saved.
+
+**Core's export of a person** (`signIn.export`, manifest 5): when the person downloads their data from Sovereign, core asks Tusk for its part at
+`/api/sovereign/export` with a signed token the SDK checks. The part is **Everything**, read on the server as a backup reads it (`takeSnapshot`): the
+Desk's lists and series and every workspace the person owns, as records of the suite's format (`src/portability/core-export.ts`). A Desk sealed with a
+key of the person's own is carried as the server holds it, in files marked end to end; Tusk's own export opens it.
 
 ### 20.2 Import
 
@@ -1181,7 +1201,11 @@ One JSON file, from Settings > Data, or from a workspace's or board's menu, eith
   anyone else is dropped, and the summary says how many. Importing a workspace does not add people to it.
 - **Comments and activity are not imported:** the file keeps them as a record, and a new board's history starts with its import (one row, "imported this board from a file"). An archived card stays archived; the board is made open.
 - **A file that fails validation changes nothing.** 50 MB at most, and every field within its limits (§7.1). It goes to the server as one request and one
-  transaction, the Desk's part encrypted first on an encrypted Desk.
+  transaction, the Desk's part encrypted first on an encrypted Desk. **A backup's sealed workspaces and boards are opened in the browser first**, with the
+  records it carries and the person's app key, before it is read. **What an import makes is sealed as what a person makes is:** for a person whose new
+  workspaces and boards are sealed, the browser gives every row a new id, each workspace and board a fresh keyring and the person's record of it, and
+  seals every text for its new row (`src/portability/seal-import.ts`); only that part goes (`POST /api/import?sealed=1`), and the server takes its ids
+  and holds each value to its row, or refuses the whole import. Any other file with something sealed in it is refused (RFC 0001 §5).
 - **It reads the tasks plugin's file too,** `{ pluginId: "fs.sovereign.tasks", schemaVersion: 1, data }`, into the Desk: lists become lists, tasks
   cards, subtasks checklist items, notes descriptions, and each series gets an anchor from its open occurrence. The kanban plugin had no export, so there
   is nothing of it to read.
@@ -1223,7 +1247,8 @@ tusk/2026-11-06_14-30-00.json
 - **On the default branch,** under `tusk/` at the repository's root, made by the first commit if it is not there. Other files are never touched.
 - **The name is `YYYY-mm-dd_hh-mm-ss` in UTC,** so that names sort in order whatever the time zone is doing.
 - **Made on the server,** so that auto backups need no device. **On a personal-key Desk, the Desk's part holds ciphertext and the wrapped list keys**
-  (`"encrypted": true`), so the backup is as private as the database, and importing it needs the key.
+  (`"encrypted": true`), and **a sealed workspace's or board's part holds ciphertext and the person's records of its keys** (`keyRecord`, RFC 0001 §5), so
+  the backup is as private as the database, and importing it needs the person's key.
 - **To restore,** download it and import it (§20.2).
 - **The commit** is one file (blobs, a tree on the head's, a commit, a fast-forward), **never forced**, with the message
   `Tusk backup 2026-11-06 14:30:00 UTC`. **Nothing is ever deleted or rewritten,** and Tusk does not prune.
@@ -1242,8 +1267,8 @@ tusk/2026-11-06_14-30-00.json
 
 ### 21.5 Privacy
 
-Unless the Desk has a personal key, the file is **plain text** on GitHub's servers, and boards always are. So **only a private repository can be
-connected,** each backup checks again, and Settings says plainly what is being sent and where. **It is each person's own choice and own repository.**
+A sealed Desk, workspace or board is ciphertext in the file; a workspace or board made before task 20.5 is **plain text** on GitHub's servers until task
+20.6 moves it. So **only a private repository can be connected,** each backup checks again, and Settings says plainly what is being sent and where. **It is each person's own choice and own repository.**
 Disconnecting and deleting the account delete the connection and its credential; neither touches the repository.
 
 ## 22. Account deletion and signing out
@@ -1311,7 +1336,7 @@ One per type, through the column vocabulary (`src/db/schema/*/columns.ts`):
 | Colour            | Text, `#rrggbb`                                                                            |
 | Fields (the Desk) | JSON as text: a map of field name to `{ v }` or `{ c }`, plus the `seq` that last wrote it |
 | Details           | JSON as text, for an activity's or a notice's names                                        |
-| Sealed            | Under the operator key, a content column holds ciphertext as text (§9.5)                   |
+| Sealed            | A content column sealed in the browser holds its sealed form as text (RFC 0001 §4)         |
 
 ### 23.3 Tables
 
@@ -1370,7 +1395,7 @@ encrypted, and what the app remembers on this device. It holds nothing of a work
 ### Security
 
 Beyond §7: a strict Content-Security-Policy with a per-request nonce and the usual hardening headers from `proxy.ts`, with `worker-src 'self'` and
-`connect-src 'self'`; no `'unsafe-inline'` in `script-src`. A published board's page has the same policy and no script of its own. Nothing third-party
+`connect-src 'self'`; no `'unsafe-inline'` in `script-src`. A published board's page has the same policy, and its one script opens a sealed board with the key in the address (§14.6). Nothing third-party
 loads, and fonts are self-hosted at build. **Text people write is rendered as text, never as HTML,** everywhere, which matters more with keys in the
 page and other people's words on a board. Logs hold no titles, descriptions, comments, tokens or file contents: an id and a kind of failure. A security
 review of phase 1 is written up before its release, as Fjord's are, with the workspace roles of §7.2 as its centre.
@@ -1386,14 +1411,14 @@ One image, and three ways to run it, as Fjord:
 ```bash
 # The smallest: one container, a file, no other service
 docker run -v tusk:/data -e TUSK_DB_DIALECT=sqlite -e TUSK_SQLITE_URL=file:/data/tusk.db \
-  -e TUSK_URL=https://tusk.example.com -e TUSK_AUTH_LOCAL=1 -e TUSK_AUTH_SECRET=… -e TUSK_ENCRYPTION_KEY=… ghcr.io/sovereignfs/tusk
+  -e TUSK_URL=https://tusk.example.com -e TUSK_AUTH_LOCAL=true -e TUSK_AUTH_SECRET=… -e TUSK_ENCRYPTION_KEY=… ghcr.io/sovereignfs/tusk
 ```
 
 - **`deploy/`** has Compose files for sqld (the default), a file and PostgreSQL, with a README and `.env.example`. `scripts/deploy-check.sh` brings each
   up from nothing in CI, and a fourth as an instance hosts it.
 - **Hosted on an instance:** `sv app add`, from the manifest. Tusk remains a program of its own.
 - **The manifest,** as Fjord's: `"database": true`; the redirect `/api/auth/callback/sovereign`; `backChannel` and `accountDeleted` as in §22; scopes
-  `openid profile email`; an icon and a real description; `generate` of `TUSK_AUTH_SECRET` and `TUSK_ENCRYPTION_KEY`. `src/sovereign-manifest.test.ts`
+  `openid profile email offline_access` (`keys` follows `encryption`, which core-app §5.6 grants it by, and is not declared); an icon and a real description; `generate` of `TUSK_AUTH_SECRET` and `TUSK_ENCRYPTION_KEY`. `src/sovereign-manifest.test.ts`
   holds it to the schema and the code.
 - **What an operator of an instance sets:** SMTP, and the GitHub App if they want it. Sign-up needs nothing: with a core as the only way in it is open by default (`contracts/app-manifest.md` §4). The README says so.
 - **Releases:** a `vX.Y.Z` tag publishes the image for amd64 and arm64 to `ghcr.io`. A patch release carries no migration and no change to a setting. A
@@ -1408,7 +1433,8 @@ docker run -v tusk:/data -e TUSK_DB_DIALECT=sqlite -e TUSK_SQLITE_URL=file:/data
 - **The Desk's sync** with simulated devices: several local stores, one server, random orderings of offline edits, asserting that all converge.
 - **The workspace roles** as a matrix: an owner, a member, a board member, a viewer and an outsider, each sending every kind of operation and read, with
   the expected answer for each written once and checked against all of them.
-- **Encryption:** the server is checked to never hold a plain Desk field for a personal-key account, by reading its tables after a full journey.
+- **Encryption:** the marker test (`src/encryption/marker.test.ts`, on all three databases): a random marker in everything a person writes, sealed as
+  the browser seals it, and then searched for in every row of every table of both stores, as text, hex and base64. It is found nowhere.
 - **Sign-in** against the fake Sovereign (§6). **Core's notices** against `createFakeCore` from `@sovereignfs/sdk/testing`.
 - **Backups** against `MemoryProvider`. **Recurrence** with property tests under more than one `TZ`. **Time** by passing it in.
 - **Playwright,** in Chromium and WebKit, including with the network off for the Desk, and two signed-in people on one board. **The iOS Simulator** for
@@ -1513,59 +1539,61 @@ None at present. New ones go here, each with a recommendation, until they are de
 
 Decisions from the turn to Tusk (2026-11-06) come first; those carried over from Tasks follow.
 
-| Decision                                                                                                                                        | Why                                                                                                                               | Rejected                                                                                |
-| ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| A list's wrapped key is a field of the list's own row (`key`), not a table of its own (2026-11-07)                                              | It rides the sync, purge, tombstone and convergence code unchanged; a table would have needed a second stream with its own cursor | A `list_key` table with its own `seq`, as §23.3 first said                              |
-| Tasks becomes **Tusk**, one app for the Desk and shared kanban boards, replacing the tasks and kanban plugins (2026-11-06)                      | The owner's direction. One place for personal and shared work                                                                     | Two apps; kanban as a later phase of Tasks                                              |
-| The name changes everywhere: package, `TUSK_` settings, databases, cookie, IndexedDB, manifest, image, repository (2026-11-06)                  | The owner's direction. Nothing is released, so nothing needs migrating                                                            | Keeping `tasks` inside and Tusk outside                                                 |
-| Migrations squashed into a new first migration (2026-11-06)                                                                                     | No version is tagged and no real data exists; a history of names that never shipped helps no one                                  | Renaming tables through migrations                                                      |
-| Workspaces → boards → lists → cards; the Desk a virtual board per account (2026-11-06)                                                          | The owner's direction                                                                                                             | Projects, as the kanban plugin named them                                               |
-| The Desk offline-first on the existing sync; boards online, server-authoritative, optimistic, with client ids and fractional order (2026-11-06) | The owner's direction: the Desk offline; other parts may wait. Shaping boards for sync now keeps phase 2 a step                   | Boards offline in phase 1; boards on server actions with no shape for sync              |
-| Separate tables for the Desk and for boards (2026-11-06)                                                                                        | Different fields, different owners, different flows; one table would carry two sets of nullable columns and two permission rules  | One `card` table for both                                                               |
-| Desk status as `startedAt` and `completedAt`, derived; In progress optional, shown by a small icon (2026-11-06)                                 | The owner's direction for the icon. Two times converge field by field, and Done always wins over a stale "in progress"            | One `status` field (a stale write could undo Done); a column per status                 |
-| Only the title is required, on every card (2026-11-06)                                                                                          | The owner's direction                                                                                                             | —                                                                                       |
-| Desk checklist items in their own table (2026-11-06)                                                                                            | A card has no self-reference; an item cannot be given a date by mistake; the same shape as a board's checklist                    | Subtasks as cards with a parent, as Tasks built them                                    |
-| _Backlog_ is the first list of the Desk and of every new board, renamable (2026-11-06)                                                          | The owner's direction                                                                                                             | _My tasks_                                                                              |
-| Board cards are Open or Archived; archive is reversible and delete is only for an archived card (2026-11-06)                                    | The owner's direction, and the kanban plugin's lesson that archive is the safe half of delete                                     | Done on board cards; deleting straight away                                             |
-| Workspace owners (several) and members; board owners and members; viewers see a public board read-only (2026-11-06)                             | The kanban plugin's model, proven there                                                                                           | One owner per workspace; every workspace member able to edit every public board         |
-| A workspace member joins a public board with one click (2026-11-06)                                                                             | The owner's confirmation. Read-only until joined keeps "who works on this" honest, and joining costs nothing                      | Asking a board owner to be added                                                        |
-| Workspace owners administer every board without editing its content (2026-11-06)                                                                | No board is left unmanageable when its owners leave, as happened in the kanban plugin                                             | Owners editing everything; owners with no power over boards                             |
-| A private board is seen by its members and the workspace's owners; no workspace-level visibility (2026-11-06)                                   | The owner's direction. The kanban plugin's project visibility was a second flag that overrode the first; one is enough            | A visibility flag on the workspace too                                                  |
-| People are added by exact email of an existing account, and boards draw only from the workspace (2026-11-06)                                    | The owner's direction: only within the workspace. A server running alone has no directory                                         | Directory search; invitations to new people (phase 2)                                   |
-| Refusals read as "not found" (2026-11-06)                                                                                                       | Whether a board exists is itself membership-gated, as in the kanban plugin                                                        | `403` for a board one cannot see                                                        |
-| One door for workspace writes, `POST /api/ops`, the permission a subquery in the statement (2026-11-06)                                         | The same reason as `/api/sync`: one module to get right, a matrix of tests that is a loop                                         | A route or server action per change; a check before the write                           |
-| Activity written by the server in the operation's transaction, keeping names, outliving its card (2026-11-06)                                   | An audit trail cannot be skipped by a client and must read the same after a rename or delete                                      | Activity written by the browser; activity deleted with its card                         |
-| Comments flat in phase 1, replies in phase 2 (2026-11-06)                                                                                       | Keeps phase 1 smaller; the notice for a reply needs the Inbox first                                                               | Replies now                                                                             |
-| Publishing at `/p/<token>`, read-only, with no people on it, revocable (2026-11-06)                                                             | The owner's direction. A public page should not expose names, emails or discussion                                                | Showing assignees and comments; a permanent address                                     |
-| A basic Inbox: assignments, comments, being added; unread as one time per person (2026-11-06)                                                   | The owner's direction: basic notifications are enough. One time is what the kanban plugin found sufficient                        | Push and email in phase 1; read state per notice                                        |
-| The Planner in phase 2 (2026-11-06)                                                                                                             | The owner's direction                                                                                                             | —                                                                                       |
-| Personal keys cover the Desk only; the operator key covers everything (2026-11-06)                                                              | Shared data is read by many and by the server (activity, notices, publishing)                                                     | Per-board keys wrapped for each member, now                                             |
-| Export of the Desk, a board, a workspace or everything; import always creates, matching people by email (2026-11-06)                            | The owner's direction. Creating never destroys; ids in a file mean nothing on another server                                      | Import that merges or replaces; people by id                                            |
-| Comments and activity exported, not imported (2026-11-06)                                                                                       | They are a record of what people said and did, which an import cannot honestly re-create under other accounts                     | Importing them under the importer's name                                                |
-| Backup commits the Desk and the workspaces the person owns (2026-11-06)                                                                         | Each workspace is backed up by its owners; a member backing up someone else's board is the owner's call                           | Everything the person can see                                                           |
-| Deleting a person passes a workspace they solely owned to its longest-standing member, and deletes one with nobody left (2026-11-06)            | The owner's confirmation. Shared work carries on; nothing is kept for no one                                                      | Deleting every workspace the person owned; leaving it with no owner                     |
-| Any colour for boards, labels and Desk lists, through `ColorPicker`, text on it by contrast (2026-11-06)                                        | The owner's direction for boards and labels; Desk lists follow so there is one picker                                             | Tasks' six swatches                                                                     |
-| The sidebar full on index pages and a rail on the Desk and boards, toggled to rail or hidden, remembered per device (2026-11-06)                | The owner's direction for the toggle; the Desk and a board need the width                                                         | Always full                                                                             |
-| The Desk's list view (the Tasks look) in phase 1, its board view in phase 2 (2026-11-06)                                                        | The owner's direction                                                                                                             | Both now                                                                                |
-| The home is `/` for everyone, and is the workspaces; the Desk is `/desk` (2026-11-07)                                                           | One address for Home at every width; the Desk is a place of its own, beside the Inbox, with its lists                             | `/desk` as the home; `/boards` as a second address for the same page                    |
-| The workspace sort is saved with the account; the sidebar's state with the device (2026-11-06)                                                  | What arranges the data follows the person to every device; what shapes the screen belongs to that screen                          | Everything per device                                                                   |
-| Whole-card drag with no handle on the web; between lists by menu on a phone (2026-11-06)                                                        | The kanban plugin's settled interaction model                                                                                     | A handle on every card; drag on a carousel                                              |
-| The web first, laying the phone's foundations; the phone's screens in phase 2 (2026-11-06)                                                      | The owner's direction                                                                                                             | Both together                                                                           |
-| An app of the suite exactly like Fjord: runs alone or hosted (2026-11-05)                                                                       | The owner's direction                                                                                                             | Hosted only, as the scaffold makes it                                                   |
-| Auth identical to Fjord: better-auth, local and Sovereign, linking by `sub` from a session                                                      | The owner's direction; one set of rules across the suite                                                                          | The SDK's `nextAuth`, which needs a core                                                |
-| sqld, a file or PostgreSQL, through Drizzle, as Fjord (2026-11-05)                                                                              | The owner's direction; running alone wants SQLite                                                                                 | PostgreSQL only                                                                         |
-| The Desk offline-first from the first screen (2026-11-05)                                                                                       | The owner's direction: sync and conflicts in the background with no effect on the experience                                      | Server actions and a client cache; offline as a later release                           |
-| Browser actions produce field-level changes; the server checks structure and stamps order                                                       | It is the only form that also works on ciphertext, and it unifies the modes                                                       | The same operations run on both sides                                                   |
-| Later arrival wins per field, an edit restores a delete, and nothing asks                                                                       | The owner's direction: no conflict UI                                                                                             | CRDTs for text; conflict dialogs                                                        |
-| Our own small sync, not a library                                                                                                               | It has to work over sqld, a file and PostgreSQL, on ciphertext, with AGPL-compatible parts                                        | Replicache, PowerSync, ElectricSQL                                                      |
-| Opt-in personal key, wrapping per-list keys that encrypt fields, one way, unlocked once per device (2026-11-05)                                 | The owner's direction: the operator cannot read it, with no felt difference                                                       | age per field; one key for everything; Fjord's passphrase and idle lock                 |
-| An `.env` operator key, which disables personal keys (2026-11-05)                                                                               | The owner's direction. Built as field encryption, the only way alike on three forms                                               | Having both at once                                                                     |
-| Recurring edits apply to that occurrence and later ones, with no prompt and no new row; the checklist copied unticked (2026-11-05)              | The owner's direction, and what the model can honestly do                                                                         | The plugin's three-way prompt; real future rows                                         |
-| The cards of Today and Review, and Dismiss as a `dismissedOn` date (2026-11-05)                                                                 | The owner's direction, now for the phone in phase 2                                                                               | Snooze by moving the date                                                               |
-| Backup is a person's own, opt-in, to their own private repository, as a new timestamped file, only when something changed (2026-11-05)          | The owner's direction; the file is the export, so needs no tool to read                                                           | Overwriting one file; allowing public repositories; a commit on every tick              |
-| Fractional positions, through `fractional-indexing` (CC0)                                                                                       | One row per move; survives offline devices and concurrent editors                                                                 | Integers with rewrite; the kanban plugin's `REAL` positions, which run out of precision |
-| `series` with an anchor; one function for today                                                                                                 | Lateness stops corrupting the schedule; removes the tasks plugin's three ideas of today                                           | The rule on every row; the server's clock                                               |
-| Undo through `deleted_at` on the Desk, purged in seven days                                                                                     | A mistake is recoverable with no trash to design                                                                                  | Hard delete with confirmations                                                          |
-| One route tree, forking only what is rendered                                                                                                   | Sovereign's rule; ends the double mount and two data paths                                                                        | Two trees by `matchMedia`                                                               |
-| Data in IndexedDB or memory, never in the service worker's cache                                                                                | Sovereign's worker rule                                                                                                           | Caching pages that hold data                                                            |
-| Jobs in the web process                                                                                                                         | As Fjord decided: one image, one entry point; claims make replicas safe                                                           | A separate worker image; an external cron                                               |
+| Decision                                                                                                                                        | Why                                                                                                                                         | Rejected                                                                                |
+| ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Two modes of signing in, never mixed: suite mode through core, standalone with Tusk's own accounts; linking removed (2026-12-17, RFC 0001)      | The suite's direction, as Shopper has it: one sign-in in every app, one key source per instance for encryption (RFC 0001 §3)                | Local and core on one instance, linked from Settings                                    |
+| Every Desk sealed under a Desk key, wrapped under the app key and kept on each device; age only read, to move off it (2026-12-17, task 20.3)    | The app key opens only with the server, and the Desk must open offline; a key per account brings the Desk to a new device with the password | List keys under the app key directly; the app key cached on the device                  |
+| A list's wrapped key is a field of the list's own row (`key`), not a table of its own (2026-11-07)                                              | It rides the sync, purge, tombstone and convergence code unchanged; a table would have needed a second stream with its own cursor           | A `list_key` table with its own `seq`, as §23.3 first said                              |
+| Tasks becomes **Tusk**, one app for the Desk and shared kanban boards, replacing the tasks and kanban plugins (2026-11-06)                      | The owner's direction. One place for personal and shared work                                                                               | Two apps; kanban as a later phase of Tasks                                              |
+| The name changes everywhere: package, `TUSK_` settings, databases, cookie, IndexedDB, manifest, image, repository (2026-11-06)                  | The owner's direction. Nothing is released, so nothing needs migrating                                                                      | Keeping `tasks` inside and Tusk outside                                                 |
+| Migrations squashed into a new first migration (2026-11-06)                                                                                     | No version is tagged and no real data exists; a history of names that never shipped helps no one                                            | Renaming tables through migrations                                                      |
+| Workspaces → boards → lists → cards; the Desk a virtual board per account (2026-11-06)                                                          | The owner's direction                                                                                                                       | Projects, as the kanban plugin named them                                               |
+| The Desk offline-first on the existing sync; boards online, server-authoritative, optimistic, with client ids and fractional order (2026-11-06) | The owner's direction: the Desk offline; other parts may wait. Shaping boards for sync now keeps phase 2 a step                             | Boards offline in phase 1; boards on server actions with no shape for sync              |
+| Separate tables for the Desk and for boards (2026-11-06)                                                                                        | Different fields, different owners, different flows; one table would carry two sets of nullable columns and two permission rules            | One `card` table for both                                                               |
+| Desk status as `startedAt` and `completedAt`, derived; In progress optional, shown by a small icon (2026-11-06)                                 | The owner's direction for the icon. Two times converge field by field, and Done always wins over a stale "in progress"                      | One `status` field (a stale write could undo Done); a column per status                 |
+| Only the title is required, on every card (2026-11-06)                                                                                          | The owner's direction                                                                                                                       | —                                                                                       |
+| Desk checklist items in their own table (2026-11-06)                                                                                            | A card has no self-reference; an item cannot be given a date by mistake; the same shape as a board's checklist                              | Subtasks as cards with a parent, as Tasks built them                                    |
+| _Backlog_ is the first list of the Desk and of every new board, renamable (2026-11-06)                                                          | The owner's direction                                                                                                                       | _My tasks_                                                                              |
+| Board cards are Open or Archived; archive is reversible and delete is only for an archived card (2026-11-06)                                    | The owner's direction, and the kanban plugin's lesson that archive is the safe half of delete                                               | Done on board cards; deleting straight away                                             |
+| Workspace owners (several) and members; board owners and members; viewers see a public board read-only (2026-11-06)                             | The kanban plugin's model, proven there                                                                                                     | One owner per workspace; every workspace member able to edit every public board         |
+| A workspace member joins a public board with one click (2026-11-06)                                                                             | The owner's confirmation. Read-only until joined keeps "who works on this" honest, and joining costs nothing                                | Asking a board owner to be added                                                        |
+| Workspace owners administer every board without editing its content (2026-11-06)                                                                | No board is left unmanageable when its owners leave, as happened in the kanban plugin                                                       | Owners editing everything; owners with no power over boards                             |
+| A private board is seen by its members and the workspace's owners; no workspace-level visibility (2026-11-06)                                   | The owner's direction. The kanban plugin's project visibility was a second flag that overrode the first; one is enough                      | A visibility flag on the workspace too                                                  |
+| People are added by exact email of an existing account, and boards draw only from the workspace (2026-11-06)                                    | The owner's direction: only within the workspace. A server running alone has no directory                                                   | Directory search; invitations to new people (phase 2)                                   |
+| Refusals read as "not found" (2026-11-06)                                                                                                       | Whether a board exists is itself membership-gated, as in the kanban plugin                                                                  | `403` for a board one cannot see                                                        |
+| One door for workspace writes, `POST /api/ops`, the permission a subquery in the statement (2026-11-06)                                         | The same reason as `/api/sync`: one module to get right, a matrix of tests that is a loop                                                   | A route or server action per change; a check before the write                           |
+| Activity written by the server in the operation's transaction, keeping names, outliving its card (2026-11-06)                                   | An audit trail cannot be skipped by a client and must read the same after a rename or delete                                                | Activity written by the browser; activity deleted with its card                         |
+| Comments flat in phase 1, replies in phase 2 (2026-11-06)                                                                                       | Keeps phase 1 smaller; the notice for a reply needs the Inbox first                                                                         | Replies now                                                                             |
+| Publishing at `/p/<token>`, read-only, with no people on it, revocable (2026-11-06)                                                             | The owner's direction. A public page should not expose names, emails or discussion                                                          | Showing assignees and comments; a permanent address                                     |
+| A basic Inbox: assignments, comments, being added; unread as one time per person (2026-11-06)                                                   | The owner's direction: basic notifications are enough. One time is what the kanban plugin found sufficient                                  | Push and email in phase 1; read state per notice                                        |
+| The Planner in phase 2 (2026-11-06)                                                                                                             | The owner's direction                                                                                                                       | —                                                                                       |
+| Personal keys cover the Desk only; the operator key covers everything (2026-11-06)                                                              | Shared data is read by many and by the server (activity, notices, publishing)                                                               | Per-board keys wrapped for each member, now                                             |
+| Export of the Desk, a board, a workspace or everything; import always creates, matching people by email (2026-11-06)                            | The owner's direction. Creating never destroys; ids in a file mean nothing on another server                                                | Import that merges or replaces; people by id                                            |
+| Comments and activity exported, not imported (2026-11-06)                                                                                       | They are a record of what people said and did, which an import cannot honestly re-create under other accounts                               | Importing them under the importer's name                                                |
+| Backup commits the Desk and the workspaces the person owns (2026-11-06)                                                                         | Each workspace is backed up by its owners; a member backing up someone else's board is the owner's call                                     | Everything the person can see                                                           |
+| Deleting a person passes a workspace they solely owned to its longest-standing member, and deletes one with nobody left (2026-11-06)            | The owner's confirmation. Shared work carries on; nothing is kept for no one                                                                | Deleting every workspace the person owned; leaving it with no owner                     |
+| Any colour for boards, labels and Desk lists, through `ColorPicker`, text on it by contrast (2026-11-06)                                        | The owner's direction for boards and labels; Desk lists follow so there is one picker                                                       | Tasks' six swatches                                                                     |
+| The sidebar full on index pages and a rail on the Desk and boards, toggled to rail or hidden, remembered per device (2026-11-06)                | The owner's direction for the toggle; the Desk and a board need the width                                                                   | Always full                                                                             |
+| The Desk's list view (the Tasks look) in phase 1, its board view in phase 2 (2026-11-06)                                                        | The owner's direction                                                                                                                       | Both now                                                                                |
+| The home is `/` for everyone, and is the workspaces; the Desk is `/desk` (2026-11-07)                                                           | One address for Home at every width; the Desk is a place of its own, beside the Inbox, with its lists                                       | `/desk` as the home; `/boards` as a second address for the same page                    |
+| The workspace sort is saved with the account; the sidebar's state with the device (2026-11-06)                                                  | What arranges the data follows the person to every device; what shapes the screen belongs to that screen                                    | Everything per device                                                                   |
+| Whole-card drag with no handle on the web; between lists by menu on a phone (2026-11-06)                                                        | The kanban plugin's settled interaction model                                                                                               | A handle on every card; drag on a carousel                                              |
+| The web first, laying the phone's foundations; the phone's screens in phase 2 (2026-11-06)                                                      | The owner's direction                                                                                                                       | Both together                                                                           |
+| An app of the suite exactly like Fjord: runs alone or hosted (2026-11-05)                                                                       | The owner's direction                                                                                                                       | Hosted only, as the scaffold makes it                                                   |
+| Auth identical to Fjord: better-auth, local and Sovereign, linking by `sub` from a session (superseded on 2026-12-17 by the two modes)          | The owner's direction; one set of rules across the suite                                                                                    | The SDK's `nextAuth`, which needs a core                                                |
+| sqld, a file or PostgreSQL, through Drizzle, as Fjord (2026-11-05)                                                                              | The owner's direction; running alone wants SQLite                                                                                           | PostgreSQL only                                                                         |
+| The Desk offline-first from the first screen (2026-11-05)                                                                                       | The owner's direction: sync and conflicts in the background with no effect on the experience                                                | Server actions and a client cache; offline as a later release                           |
+| Browser actions produce field-level changes; the server checks structure and stamps order                                                       | It is the only form that also works on ciphertext, and it unifies the modes                                                                 | The same operations run on both sides                                                   |
+| Later arrival wins per field, an edit restores a delete, and nothing asks                                                                       | The owner's direction: no conflict UI                                                                                                       | CRDTs for text; conflict dialogs                                                        |
+| Our own small sync, not a library                                                                                                               | It has to work over sqld, a file and PostgreSQL, on ciphertext, with AGPL-compatible parts                                                  | Replicache, PowerSync, ElectricSQL                                                      |
+| Opt-in personal key, wrapping per-list keys that encrypt fields, one way, unlocked once per device (2026-11-05)                                 | The owner's direction: the operator cannot read it, with no felt difference                                                                 | age per field; one key for everything; Fjord's passphrase and idle lock                 |
+| An `.env` operator key, which disables personal keys (2026-11-05)                                                                               | The owner's direction. Built as field encryption, the only way alike on three forms                                                         | Having both at once                                                                     |
+| Recurring edits apply to that occurrence and later ones, with no prompt and no new row; the checklist copied unticked (2026-11-05)              | The owner's direction, and what the model can honestly do                                                                                   | The plugin's three-way prompt; real future rows                                         |
+| The cards of Today and Review, and Dismiss as a `dismissedOn` date (2026-11-05)                                                                 | The owner's direction, now for the phone in phase 2                                                                                         | Snooze by moving the date                                                               |
+| Backup is a person's own, opt-in, to their own private repository, as a new timestamped file, only when something changed (2026-11-05)          | The owner's direction; the file is the export, so needs no tool to read                                                                     | Overwriting one file; allowing public repositories; a commit on every tick              |
+| Fractional positions, through `fractional-indexing` (CC0)                                                                                       | One row per move; survives offline devices and concurrent editors                                                                           | Integers with rewrite; the kanban plugin's `REAL` positions, which run out of precision |
+| `series` with an anchor; one function for today                                                                                                 | Lateness stops corrupting the schedule; removes the tasks plugin's three ideas of today                                                     | The rule on every row; the server's clock                                               |
+| Undo through `deleted_at` on the Desk, purged in seven days                                                                                     | A mistake is recoverable with no trash to design                                                                                            | Hard delete with confirmations                                                          |
+| One route tree, forking only what is rendered                                                                                                   | Sovereign's rule; ends the double mount and two data paths                                                                                  | Two trees by `matchMedia`                                                               |
+| Data in IndexedDB or memory, never in the service worker's cache                                                                                | Sovereign's worker rule                                                                                                                     | Caching pages that hold data                                                            |
+| Jobs in the web process                                                                                                                         | As Fjord decided: one image, one entry point; claims make replicas safe                                                                     | A separate worker image; an external cron                                               |

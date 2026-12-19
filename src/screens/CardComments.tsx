@@ -5,6 +5,7 @@ import type { BoardStore } from '../boards/store';
 import { Avatar, Button, ConfirmDialog, Textarea } from '@sovereignfs/ui';
 import { type CommentPage, type CommentRow, WORKSPACE_LIMITS } from '../workspaces/format';
 import styles from './CardComments.module.css';
+import { useOpen } from '../boards/content-keys';
 
 /**
  * A card's comments in its dialog (DESIGN.md §15.5): newest first, a page at a time, each with its author's avatar and name, when it was written and
@@ -27,6 +28,7 @@ export function CardComments({
   const [editing, setEditing] = useState<CommentRow | null>(null);
   const [deleting, setDeleting] = useState<CommentRow | null>(null);
   const [failed, setFailed] = useState(false);
+  const open = useOpen();
 
   const read = useCallback(
     async (after?: CommentRow): Promise<CommentPage | null> => {
@@ -35,13 +37,13 @@ export function CardComments({
         const reply = await fetch(`/api/cards/${cardId}/comments${query}`, { cache: 'no-store' });
         if (!reply.ok) return null;
         setFailed(false);
-        return (await reply.json()) as CommentPage;
+        return await open((await reply.json()) as CommentPage);
       } catch {
         setFailed(true);
         return null;
       }
     },
-    [cardId],
+    [cardId, open],
   );
   /** The newest page, in place of what is shown. */
   const reload = useCallback(async () => {

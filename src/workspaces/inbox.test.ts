@@ -11,7 +11,6 @@ import { assignedOf } from './inbox';
 import { dismiss, markRead, noticesOf, trimNotices, unreadCount } from './notifications';
 import { tablesOf } from './tables';
 import { type Role, type World, seedWorld } from './testing/roles';
-import { sealText } from './content';
 
 /**
  * The Inbox (DESIGN.md §16), on whichever database the leg runs on: what is written, who is told, what is shown, and what is read.
@@ -282,7 +281,7 @@ describe(`the Inbox (${leg})`, () => {
       await dbAll(
         database,
         sql`INSERT INTO ${t().notice} (id, account_id, kind, actor_id, workspace_id, board_id, card_id, details, created_at)
-            VALUES (${noticeId}, ${w.accounts.member}, 'comment', ${w.accounts.boardOwner}, ${w.workspace}, ${w.boards.publicBoard}, ${w.cards.open}, ${sealText('notice', noticeId, 'details', JSON.stringify({ title: `n${i}` }))}, ${NOW + i}) RETURNING id`,
+            VALUES (${noticeId}, ${w.accounts.member}, 'comment', ${w.accounts.boardOwner}, ${w.workspace}, ${w.boards.publicBoard}, ${w.cards.open}, ${JSON.stringify({ title: `n${i}` })}, ${NOW + i}) RETURNING id`,
       );
     }
     const first = await inboxFor(w.accounts.member);

@@ -27,8 +27,15 @@ import {
   type ListRow,
   type Role,
   WORKSPACE_LIMITS,
+  BACKLOG,
 } from './format';
-import { open, openText, seal, sealText } from './content';
+import { carriedRows, inPlace, markCarried } from './carry';
+
+import { readSealed } from '../cipher/sealed-form';
+import type { KeyScope } from './keys';
+import { isSealedContent } from '../cipher/sealed-form';
+import { contentRefusal } from './content-check';
+import { applyKeyOp } from './key-ops';
 import { tablesOf } from './tables';
 
 /**
@@ -82,6 +89,9 @@ export async function applyOp(
       );
       if (fresh.length === 0) return { status: 'applied', replay: true, rows: {} } as const;
 
+      // Content goes where it says it is for, sealed or not as its container is (task 20.4): by its form, since it is not read.
+      const content = await contentRefusal(tx, accountId, request);
+      if (content) throw new Refused(content);
       const before = await capture(tx, request);
       const rows = await run(tx, accountId, request, options.now, target);
       await record(tx, accountId, request, before, rows, options.now);
@@ -115,11 +125,13 @@ async function run(
       // An id that another account already uses is a conflict, and writes nothing: the answer is the one for a workspace that is not theirs.
       const made = await dbAll<{ id: string }>(
         tx,
-        sql`INSERT INTO ${t.workspace} (id, name, created_by, created_at, updated_at)
-            VALUES (${request.id}, ${sealText('workspace', request.id, 'name', request.name)}, ${accountId}, ${now}, ${now})
+        sql`INSERT INTO ${t.workspace} (id, name, key_epoch, created_by, created_at, updated_at)
+            VALUES (${request.id}, ${request.name}, ${request.key ? 1 : null}, ${accountId}, ${now}, ${now})
             ON CONFLICT (id) DO NOTHING RETURNING id`,
       );
       if (made.length === 0) throw new Refused('not_found');
+      if (request.key)
+        await keepRecord(tx, 'workspace', request.id, accountId, request.key.record, now);
       await dbAll(
         tx,
         sql`INSERT INTO ${t.workspaceMember} (workspace_id, account_id, role, added_by, created_at)
@@ -142,8 +154,9 @@ async function run(
         sql`SELECT name FROM ${t.workspace} WHERE id = ${request.id} AND id IN ${workspacesOwnedBy(tx, accountId)}`,
       );
       if (!found) throw new Refused('not_found');
-      if (openText('workspace', request.id, 'name', found.name) !== request.name)
-        throw new Refused('invalid');
+      // A sealed name is compared in the browser, which can read it: here the confirmation is a value sealed for this name (`content-check.ts`).
+      const stored = found.name;
+      if (!isSealedContent(stored) && stored !== request.name) throw new Refused('invalid');
       await deleteWorkspace(tx, request.id);
       return { deleted: request.id };
     }
@@ -174,7 +187,7 @@ async function run(
           kind: 'added_to_workspace',
           actor: accountId,
           workspaceId: request.workspaceId,
-          subject: named ? openText('workspace', request.workspaceId, 'name', named.name) : '',
+          subject: named ? named.name : '',
         },
         now,
       );
@@ -226,22 +239,27 @@ async function run(
       // An id that another account already uses is a conflict, and is answered as a board that is not theirs.
       const made = await dbAll<{ id: string }>(
         tx,
-        sql`INSERT INTO ${t.board} (id, workspace_id, name, color, description, visibility, archived_at, version, created_by, created_at, updated_at)
-            VALUES (${request.id}, ${request.workspaceId}, ${sealText('board', request.id, 'name', request.name)}, ${request.color}, NULL, 'public', NULL, 1, ${accountId}, ${now}, ${now})
+        sql`INSERT INTO ${t.board} (id, workspace_id, name, color, description, visibility, archived_at, version, key_epoch, created_by, created_at, updated_at)
+            VALUES (${request.id}, ${request.workspaceId}, ${request.name}, ${request.color}, NULL, 'public', NULL, 1, ${request.key ? 1 : null}, ${accountId}, ${now}, ${now})
             ON CONFLICT (id) DO NOTHING RETURNING id`,
       );
       if (made.length === 0) throw new Refused('not_found');
+      if (request.key)
+        await keepRecord(tx, 'board', request.id, accountId, request.key.record, now);
       await dbAll(
         tx,
         sql`INSERT INTO ${t.boardMember} (board_id, account_id, workspace_id, role, created_at)
             VALUES (${request.id}, ${accountId}, ${request.workspaceId}, 'owner', ${now}) RETURNING account_id`,
       );
-      const backlog = crypto.randomUUID();
-      await dbAll(
+      const backlog = request.backlogId ?? crypto.randomUUID();
+      const backlogName = request.backlogName ?? BACKLOG;
+      const listed = await dbAll(
         tx,
         sql`INSERT INTO ${t.boardList} (id, board_id, name, position, created_at, updated_at)
-            VALUES (${backlog}, ${request.id}, ${sealText('board_list', backlog, 'name', 'Backlog')}, ${first()}, ${now}, ${now}) RETURNING id`,
+            VALUES (${backlog}, ${request.id}, ${backlogName}, ${first()}, ${now}, ${now})
+            ON CONFLICT (id) DO NOTHING RETURNING id`,
       );
+      if (listed.length === 0) throw new Refused('not_found');
       return {
         board: {
           id: request.id,
@@ -269,7 +287,7 @@ async function run(
       const made = await dbAll<{ id: string }>(
         tx,
         sql`INSERT INTO ${t.boardList} (id, board_id, name, position, created_at, updated_at)
-            VALUES (${request.id}, ${request.boardId}, ${sealText('board_list', request.id, 'name', request.name)}, ${request.position}, ${now}, ${now})
+            VALUES (${request.id}, ${request.boardId}, ${request.name}, ${request.position}, ${now}, ${now})
             ON CONFLICT (id) DO NOTHING RETURNING id`,
       );
       if (made.length === 0) throw new Refused('not_found');
@@ -287,7 +305,7 @@ async function run(
       const changed = await dbAll<{ boardId: string; name: string; position: string }>(
         tx,
         request.op === 'list.rename'
-          ? sql`UPDATE ${t.boardList} SET name = ${sealText('board_list', request.id, 'name', request.name)}, updated_at = ${now}
+          ? sql`UPDATE ${t.boardList} SET name = ${request.name}, updated_at = ${now}
                 WHERE id = ${request.id} AND board_id IN ${boardsEditableBy(tx, accountId)}
                 RETURNING board_id AS "boardId", name, position`
           : sql`UPDATE ${t.boardList} SET position = ${request.position}, updated_at = ${now}
@@ -300,7 +318,7 @@ async function run(
       const list: ListRow = {
         id: request.id,
         ...row,
-        name: openText('board_list', request.id, 'name', row.name),
+        name: row.name,
         cards: await openCards(tx, request.id),
       };
       return { list, version };
@@ -350,7 +368,7 @@ async function run(
         const made = await dbAll<{ id: string }>(
           tx,
           sql`INSERT INTO ${t.card} (id, board_id, list_id, title, position, created_by, created_at, updated_at)
-              VALUES (${request.id}, ${boardId}, ${request.listId}, ${sealText('card', request.id, 'title', request.title)}, ${request.position}, ${accountId}, ${now}, ${now})
+              VALUES (${request.id}, ${boardId}, ${request.listId}, ${request.title}, ${request.position}, ${accountId}, ${now}, ${now})
               ON CONFLICT (id) DO NOTHING RETURNING id`,
         );
         if (made.length === 0) throw new Refused('not_found');
@@ -402,10 +420,10 @@ async function run(
       const changed = await dbAll<{ boardId: string }>(
         tx,
         request.op === 'card.rename'
-          ? sql`UPDATE ${t.card} SET title = ${sealText('card', request.id, 'title', request.title)}, updated_at = ${now}
+          ? sql`UPDATE ${t.card} SET title = ${request.title}, updated_at = ${now}
                 WHERE id = ${request.id} AND board_id IN ${boardsEditableBy(tx, accountId)}
                 RETURNING board_id AS "boardId"`
-          : sql`UPDATE ${t.card} SET description = ${seal('card', request.id, 'description', request.description.trim() === '' ? null : request.description)}, updated_at = ${now}
+          : sql`UPDATE ${t.card} SET description = ${request.description.trim() === '' ? null : request.description}, updated_at = ${now}
                 WHERE id = ${request.id} AND board_id IN ${boardsEditableBy(tx, accountId)}
                 RETURNING board_id AS "boardId"`,
       );
@@ -423,7 +441,7 @@ async function run(
       const changed = await dbAll<{ id: string }>(
         tx,
         request.op === 'board.update'
-          ? sql`UPDATE ${t.board} SET name = ${sealText('board', request.id, 'name', request.name)}, color = ${request.color}, description = ${seal('board', request.id, 'description', description === '' ? null : request.description)}, updated_at = ${now}
+          ? sql`UPDATE ${t.board} SET name = ${request.name}, color = ${request.color}, description = ${description === '' ? null : request.description}, updated_at = ${now}
                 WHERE id = ${request.id} AND id IN ${boardsAdministeredBy(tx, accountId)} AND archived_at IS NULL RETURNING id`
           : request.op === 'board.archive'
             ? sql`UPDATE ${t.board} SET archived_at = ${now}, updated_at = ${now}
@@ -443,8 +461,9 @@ async function run(
         sql`SELECT name, workspace_id AS "workspaceId" FROM ${t.board} WHERE id = ${request.id} AND id IN ${boardsAdministeredBy(tx, accountId)}`,
       );
       if (!found) throw new Refused('not_found');
-      if (openText('board', request.id, 'name', found.name) !== request.name)
-        throw new Refused('invalid');
+      // A sealed name is compared in the browser, which can read it: here the confirmation is a value sealed for this name (`content-check.ts`).
+      const stored = found.name;
+      if (!isSealedContent(stored) && stored !== request.name) throw new Refused('invalid');
       await deleteBoard(tx, request.id);
       await dbAll(
         tx,
@@ -518,7 +537,7 @@ async function run(
               actor: accountId,
               workspaceId: board.workspaceId,
               boardId: request.boardId,
-              subject: openText('board', request.boardId, 'name', board.name),
+              subject: board.name,
             },
             now,
           );
@@ -617,7 +636,7 @@ async function run(
       const made = await dbAll<{ id: string }>(
         tx,
         sql`INSERT INTO ${t.label} (id, board_id, name, color, created_at)
-            VALUES (${request.id}, ${request.boardId}, ${sealText('label', request.id, 'name', request.name)}, ${request.color}, ${now})
+            VALUES (${request.id}, ${request.boardId}, ${request.name}, ${request.color}, ${now})
             ON CONFLICT (id) DO NOTHING RETURNING id`,
       );
       if (made.length === 0) throw new Refused('not_found');
@@ -635,7 +654,7 @@ async function run(
       const changed = await dbAll<{ boardId: string }>(
         tx,
         request.op === 'label.update'
-          ? sql`UPDATE ${t.label} SET name = ${sealText('label', request.id, 'name', request.name)}, color = ${request.color}
+          ? sql`UPDATE ${t.label} SET name = ${request.name}, color = ${request.color}
                 WHERE id = ${request.id} AND board_id IN ${boardsEditableBy(tx, accountId)}
                 RETURNING board_id AS "boardId"`
           : sql`DELETE FROM ${t.label}
@@ -697,7 +716,7 @@ async function run(
       );
       const card = taken[0];
       if (!card) throw new Refused('not_found');
-      const cardTitle = openText('card', request.cardId, 'title', card.title);
+      const cardTitle = card.title;
       const version = await touchBoard(
         tx,
         card.boardId,
@@ -758,7 +777,7 @@ async function run(
       const made = await dbAll<{ id: string }>(
         tx,
         sql`INSERT INTO ${t.checklistItem} (id, card_id, board_id, title, completed_at, position, created_at)
-            VALUES (${request.id}, ${request.cardId}, ${boardId}, ${sealText('checklist_item', request.id, 'title', request.title)}, NULL, ${request.position}, ${now})
+            VALUES (${request.id}, ${request.cardId}, ${boardId}, ${request.title}, NULL, ${request.position}, ${now})
             ON CONFLICT (id) DO NOTHING RETURNING id`,
       );
       if (made.length === 0) throw new Refused('not_found');
@@ -778,7 +797,7 @@ async function run(
       const changed = await dbAll<{ boardId: string; cardId: string }>(
         tx,
         request.op === 'item.rename'
-          ? sql`UPDATE ${t.checklistItem} SET title = ${sealText('checklist_item', request.id, 'title', request.title)} WHERE ${where} RETURNING board_id AS "boardId", card_id AS "cardId"`
+          ? sql`UPDATE ${t.checklistItem} SET title = ${request.title} WHERE ${where} RETURNING board_id AS "boardId", card_id AS "cardId"`
           : request.op === 'item.tick'
             ? sql`UPDATE ${t.checklistItem} SET completed_at = ${now} WHERE ${where} RETURNING board_id AS "boardId", card_id AS "cardId"`
             : request.op === 'item.untick'
@@ -825,7 +844,7 @@ async function run(
       const made = await dbAll<{ id: string }>(
         tx,
         sql`INSERT INTO ${t.comment} (id, card_id, board_id, author_id, body, created_at, edited_at)
-            VALUES (${request.id}, ${request.cardId}, ${card.boardId}, ${accountId}, ${sealText('comment', request.id, 'body', request.body)}, ${now}, NULL)
+            VALUES (${request.id}, ${request.cardId}, ${card.boardId}, ${accountId}, ${request.body}, ${now}, NULL)
             ON CONFLICT (id) DO NOTHING RETURNING id`,
       );
       if (made.length === 0) throw new Refused('not_found');
@@ -846,7 +865,7 @@ async function run(
             workspaceId: card.workspaceId,
             boardId: card.boardId,
             cardId: request.cardId,
-            subject: openText('card', request.cardId, 'title', card.title),
+            subject: card.title,
           },
           now,
         );
@@ -858,7 +877,7 @@ async function run(
       const changed = await dbAll<{ boardId: string; cardId: string }>(
         tx,
         request.op === 'comment.edit'
-          ? sql`UPDATE ${t.comment} SET body = ${sealText('comment', request.id, 'body', request.body)}, edited_at = ${now}
+          ? sql`UPDATE ${t.comment} SET body = ${request.body}, edited_at = ${now}
                 WHERE id = ${request.id} AND author_id = ${accountId} AND board_id IN ${boardsEditableBy(tx, accountId)}
                 RETURNING board_id AS "boardId", card_id AS "cardId"`
           : sql`DELETE FROM ${t.comment}
@@ -908,29 +927,59 @@ async function run(
         sql`SELECT COUNT(*) AS n FROM ${t.card} WHERE board_id = ${request.boardId}`,
       );
       if (Number(count?.n ?? 0) >= WORKSPACE_LIMITS.cardsPerBoard) throw new Refused('limit');
+      // To or from a sealed board, the labels it has there are named by the browser, which can read their names (task 20.4).
+      const sealedEither = await dbGet<{ one: number }>(
+        tx,
+        sql`SELECT 1 AS one FROM ${t.board} WHERE id IN (${source.boardId}, ${request.boardId}) AND key_epoch IS NOT NULL LIMIT 1`,
+      );
+      if (sealedEither && !request.labelIds) throw new Refused('invalid');
+      const chosen = request.labelIds;
+      if (chosen) {
+        const there = await dbAll<{ id: string }>(
+          tx,
+          chosen.length === 0
+            ? sql`SELECT id FROM ${t.label} WHERE 1 = 0`
+            : sql`SELECT id FROM ${t.label} WHERE board_id = ${request.boardId} AND id IN (${sql.join(
+                chosen.map((each) => sql`${each}`),
+                sql`, `,
+              )})`,
+        );
+        if (there.length !== chosen.length) throw new Refused('not_found');
+        await dbAll(
+          tx,
+          sql`DELETE FROM ${t.cardLabel} WHERE card_id = ${request.id} RETURNING 1 AS one`,
+        );
+        for (const label of chosen)
+          await dbAll(
+            tx,
+            sql`INSERT INTO ${t.cardLabel} (card_id, label_id, board_id) VALUES (${request.id}, ${label}, ${request.boardId})
+                RETURNING card_id`,
+          );
+      }
       // Labels: matched there by name and colour, and made if the board lacks them.
-      const carried = await dbAll<{ id: string; name: string; color: string }>(
-        tx,
-        sql`SELECT l.id AS id, l.name AS name, l.color AS color FROM ${t.cardLabel} cl JOIN ${t.label} l ON l.id = cl.label_id
+      const carried = chosen
+        ? []
+        : await dbAll<{ id: string; name: string; color: string }>(
+            tx,
+            sql`SELECT l.id AS id, l.name AS name, l.color AS color FROM ${t.cardLabel} cl JOIN ${t.label} l ON l.id = cl.label_id
             WHERE cl.card_id = ${request.id} ORDER BY l.created_at, l.id`,
-      );
-      await dbAll(
-        tx,
-        sql`DELETE FROM ${t.cardLabel} WHERE card_id = ${request.id} RETURNING 1 AS one`,
-      );
+          );
+      if (!chosen)
+        await dbAll(
+          tx,
+          sql`DELETE FROM ${t.cardLabel} WHERE card_id = ${request.id} RETURNING 1 AS one`,
+        );
       for (const carriedLabel of carried) {
         // Matched by name and colour: the name is compared opened, since under the operator key the database cannot compare it.
         const label = {
           ...carriedLabel,
-          name: openText('label', carriedLabel.id, 'name', carriedLabel.name),
+          name: carriedLabel.name,
         };
         const candidates = await dbAll<{ id: string; name: string }>(
           tx,
           sql`SELECT id, name FROM ${t.label} WHERE board_id = ${request.boardId} AND color = ${label.color} ORDER BY created_at, id`,
         );
-        let there = candidates.find(
-          (each) => openText('label', each.id, 'name', each.name) === label.name,
-        )?.id;
+        let there = candidates.find((each) => each.name === label.name)?.id;
         if (!there) {
           const have = await dbGet<{ n: number | string }>(
             tx,
@@ -940,7 +989,7 @@ async function run(
           there = crypto.randomUUID();
           await dbAll(
             tx,
-            sql`INSERT INTO ${t.label} (id, board_id, name, color, created_at) VALUES (${there}, ${request.boardId}, ${sealText('label', there, 'name', label.name)}, ${label.color}, ${now}) RETURNING id`,
+            sql`INSERT INTO ${t.label} (id, board_id, name, color, created_at) VALUES (${there}, ${request.boardId}, ${label.name}, ${label.color}, ${now}) RETURNING id`,
           );
         }
         await dbAll(
@@ -961,8 +1010,8 @@ async function run(
         sql`SELECT c.title AS title, b.id AS "boardId", b.name AS "boardName" FROM ${t.card} c JOIN ${t.board} b ON b.id = c.board_id WHERE c.id = ${request.id}`,
       );
       const was = before && {
-        title: openText('card', request.id, 'title', before.title),
-        boardName: openText('board', before.boardId, 'name', before.boardName),
+        title: before.title,
+        boardName: before.boardName,
       };
       await dbAll(
         tx,
@@ -974,6 +1023,8 @@ async function run(
           tx,
           sql`UPDATE ${table} SET board_id = ${request.boardId} WHERE card_id = ${request.id} RETURNING 1 AS one`,
         );
+      // Its content keeps the form it had until an editor's browser seals it for where it is (`card.reseal`).
+      await markCarried(tx, request.id, now);
       const target = await dbGet<{ name: string }>(
         tx,
         sql`SELECT name FROM ${t.board} WHERE id = ${request.boardId}`,
@@ -981,18 +1032,18 @@ async function run(
       // Both boards' history say so: the one it left (with no card, since the card is no longer there), and the one it came to (as part of the card's own).
       const out = crypto.randomUUID();
       const into = crypto.randomUUID();
-      const targetName = target ? openText('board', request.boardId, 'name', target.name) : '';
+      const targetName = target ? target.name : '';
       await dbAll(
         tx,
         sql`INSERT INTO ${t.activity} (id, board_id, card_id, actor_id, kind, details, created_at)
             VALUES (${out}, ${source.boardId}, NULL, ${accountId}, 'card.moved_out',
-                    ${sealText('activity', out, 'details', JSON.stringify({ title: was?.title ?? '', to: targetName }))}, ${now}) RETURNING id`,
+                    ${JSON.stringify({ title: was?.title ?? '', to: targetName })}, ${now}) RETURNING id`,
       );
       await dbAll(
         tx,
         sql`INSERT INTO ${t.activity} (id, board_id, card_id, actor_id, kind, details, created_at)
             VALUES (${into}, ${request.boardId}, ${request.id}, ${accountId}, 'card.moved_in',
-                    ${sealText('activity', into, 'details', JSON.stringify({ title: was?.title ?? '', from: was?.boardName ?? '' }))}, ${now}) RETURNING id`,
+                    ${JSON.stringify({ title: was?.title ?? '', from: was?.boardName ?? '' })}, ${now}) RETURNING id`,
       );
       return { card: await cardTile(tx, request.id), version };
     }
@@ -1016,8 +1067,8 @@ async function run(
       if (!row) throw new Refused('not_found');
       const original = {
         ...row,
-        title: openText('card', request.id, 'title', row.title),
-        description: open('card', request.id, 'description', row.description),
+        title: row.title,
+        description: row.description,
       };
       const version = await touchBoard(
         tx,
@@ -1040,7 +1091,7 @@ async function run(
       const made = await dbAll<{ id: string }>(
         tx,
         sql`INSERT INTO ${t.card} (id, board_id, list_id, title, description, due_date, due_time, due_end, position, created_by, created_at, updated_at)
-            VALUES (${request.newId}, ${original.boardId}, ${original.listId}, ${sealText('card', request.newId, 'title', original.title)}, ${seal('card', request.newId, 'description', original.description)}, ${original.dueDate},
+            VALUES (${request.newId}, ${original.boardId}, ${original.listId}, ${original.title}, ${original.description}, ${original.dueDate},
                     ${original.dueTime}, ${original.dueEnd}, ${between(original.position, next?.position ?? null)}, ${accountId}, ${now}, ${now})
             ON CONFLICT (id) DO NOTHING RETURNING id`,
       );
@@ -1065,17 +1116,73 @@ async function run(
         await dbAll(
           tx,
           sql`INSERT INTO ${t.checklistItem} (id, card_id, board_id, title, completed_at, position, created_at)
-              VALUES (${copy}, ${request.newId}, ${original.boardId}, ${sealText('checklist_item', copy, 'title', openText('checklist_item', item.id, 'title', item.title))}, NULL, ${item.position}, ${now}) RETURNING id`,
+              VALUES (${copy}, ${request.newId}, ${original.boardId}, ${item.title}, NULL, ${item.position}, ${now}) RETURNING id`,
         );
       }
+      // A copy on a sealed board holds what was sealed for the card it was copied from, until an editor's browser seals it for its own rows.
+      await markCarried(tx, request.newId, now);
       const cloned = crypto.randomUUID();
       await dbAll(
         tx,
         sql`INSERT INTO ${t.activity} (id, board_id, card_id, actor_id, kind, details, created_at)
             VALUES (${cloned}, ${original.boardId}, ${request.newId}, ${accountId}, 'card.cloned',
-                    ${sealText('activity', cloned, 'details', JSON.stringify({ title: original.title, from: original.title }))}, ${now}) RETURNING id`,
+                    ${JSON.stringify({ title: original.title, from: original.title })}, ${now}) RETURNING id`,
       );
       return { card: await cardTile(tx, request.newId), version };
+    }
+    case 'card.reseal': {
+      // The card, on a board the caller edits, and carried: nothing else is sealed anew by this.
+      const card = await dbGet<{ boardId: string }>(
+        tx,
+        sql`SELECT board_id AS "boardId" FROM ${t.card}
+            WHERE id = ${request.id} AND board_id IN ${boardsEditableBy(tx, accountId)} AND carried_at IS NOT NULL`,
+      );
+      if (!card) throw new Refused('not_found');
+      const version = await touchBoard(
+        tx,
+        card.boardId,
+        boardsEditableBy(tx, accountId),
+        now,
+        true,
+      );
+      const left = await carriedRows(tx, request.id);
+      if (!left) throw new Refused('not_found');
+      const waiting = new Set(left.rows.map((each) => `${each.table}.${each.id}.${each.column}`));
+      for (const row of request.rows) {
+        // Already sealed for where it is, by someone else's browser a moment ago: left as it is.
+        if (!waiting.has(`${row.table}.${row.id}.${row.column}`)) continue;
+        const where = {
+          boardId: card.boardId,
+          epoch: left.epoch,
+          table: row.table,
+          row: row.id,
+          column: row.column,
+        };
+        // Sealed for this board, row and column (or plain on a board that is not sealed), and under its latest epoch.
+        if (!inPlace(row.value, where)) throw new Refused('invalid');
+        const sealed = readSealed(row.value);
+        if (sealed && sealed.epoch !== left.epoch) throw new Refused('stale');
+        const table =
+          row.table === 'card'
+            ? t.card
+            : row.table === 'checklist_item'
+              ? t.checklistItem
+              : t.comment;
+        const owner = row.table === 'card' ? sql`id = ${request.id}` : sql`card_id = ${request.id}`;
+        const value = row.value;
+        const column =
+          row.column === 'title'
+            ? sql`title`
+            : row.column === 'description'
+              ? sql`description`
+              : sql`body`;
+        await dbAll(
+          tx,
+          sql`UPDATE ${table} SET ${column} = ${value} WHERE id = ${row.id} AND ${owner} RETURNING id`,
+        );
+      }
+      await markCarried(tx, request.id, now);
+      return { card: await cardTile(tx, request.id), version };
     }
     case 'board.publish':
     case 'board.unpublish': {
@@ -1087,9 +1194,9 @@ async function run(
         now,
         request.op === 'board.publish',
       );
-      const existing = await dbGet<{ token: string }>(
+      const existing = await dbGet<{ token: string; secret: string | null }>(
         tx,
-        sql`SELECT token FROM ${t.publication} WHERE board_id = ${request.id}`,
+        sql`SELECT token, secret FROM ${t.publication} WHERE board_id = ${request.id}`,
       );
       if (request.op === 'board.unpublish') {
         if (!existing) throw new Refused('stale');
@@ -1099,20 +1206,60 @@ async function run(
         );
         return { unpublished: request.id, version };
       }
-      if (existing) return { publication: { boardId: request.id, token: existing.token }, version };
+      if (existing)
+        return {
+          publication: { boardId: request.id, token: existing.token, secret: existing.secret },
+          version,
+        };
+      // A sealed board is published with its keyring wrapped under the link's secret, and the secret sealed under its key for the epoch it is at (RFC 0001
+      // §5, task 20.5); one that is not sealed with neither. The server checks the forms and opens nothing.
+      const sealedAt = await dbGet<{ epoch: number | string | null }>(
+        tx,
+        sql`SELECT key_epoch AS epoch FROM ${t.board} WHERE id = ${request.id}`,
+      );
+      const epoch =
+        sealedAt?.epoch === null || sealedAt?.epoch === undefined ? null : Number(sealedAt.epoch);
+      if ((epoch === null) !== (request.secret === undefined)) throw new Refused('invalid');
+      if (request.secret !== undefined) {
+        const read = readSealed(request.secret);
+        const target = read?.target;
+        if (
+          !target ||
+          target.scope !== 'board' ||
+          target.scopeId !== request.id ||
+          target.table !== 'publication' ||
+          target.row !== request.id ||
+          target.column !== 'secret'
+        )
+          throw new Refused('invalid');
+        if (read.epoch !== epoch) throw new Refused('stale');
+      }
       // 32 random bytes, base64url: an address that cannot be guessed (DESIGN.md §14.6).
       const token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
       await dbAll(
         tx,
-        sql`INSERT INTO ${t.publication} (board_id, token, created_by, created_at) VALUES (${request.id}, ${token}, ${accountId}, ${now}) RETURNING board_id`,
+        sql`INSERT INTO ${t.publication} (board_id, token, created_by, created_at, keyring, secret)
+            VALUES (${request.id}, ${token}, ${accountId}, ${now}, ${request.keyring ?? null}, ${request.secret ?? null}) RETURNING board_id`,
       );
-      return { publication: { boardId: request.id, token }, version };
+      return {
+        publication: { boardId: request.id, token, secret: request.secret ?? null },
+        version,
+      };
+    }
+    case 'key.keep':
+    case 'key.grant':
+    case 'key.link':
+    case 'key.unlink':
+    case 'key.rotate': {
+      const out = await applyKeyOp(tx, accountId, request, now);
+      if (typeof out === 'string') throw new Refused(out);
+      return out;
     }
     case 'workspace.rename': {
       // The permission is in the statement: only an owner's workspace is a row it can reach.
       const changed = await dbAll<{ createdAt: number | string }>(
         tx,
-        sql`UPDATE ${t.workspace} SET name = ${sealText('workspace', request.id, 'name', request.name)}, updated_at = ${now}
+        sql`UPDATE ${t.workspace} SET name = ${request.name}, updated_at = ${now}
             WHERE id = ${request.id} AND id IN ${workspacesOwnedBy(tx, accountId)}
             RETURNING created_at AS "createdAt"`,
       );
@@ -1129,6 +1276,26 @@ async function run(
       };
     }
   }
+}
+
+/**
+ * Keeps a holder's record of a container's key (RFC 0001 §3.3): their keyring, wrapped in their browser under their app key. Only ever the caller's own,
+ * written in the operation that makes the container, so that a container that is sealed is never without a record of its key.
+ */
+async function keepRecord(
+  tx: Database,
+  scope: KeyScope,
+  scopeId: string,
+  accountId: string,
+  record: string,
+  now: number,
+) {
+  const t = tablesOf(tx);
+  await dbAll(
+    tx,
+    sql`INSERT INTO ${t.contentKey} (scope, scope_id, account_id, epoch, record, created_at, updated_at)
+        VALUES (${scope}, ${scopeId}, ${accountId}, 1, ${record}, ${now}, ${now}) RETURNING account_id`,
+  );
 }
 
 /**
@@ -1195,7 +1362,7 @@ async function itemRow(tx: Database, id: string): Promise<ChecklistItem> {
   return {
     id: row.id,
     cardId: row.cardId,
-    title: openText('checklist_item', row.id, 'title', row.title),
+    title: row.title,
     done: row.completedAt !== null,
     position: row.position,
   };
@@ -1237,7 +1404,7 @@ async function cardTile(tx: Database, id: string): Promise<CardTile> {
   );
   return {
     ...row,
-    title: openText('card', row.id, 'title', row.title),
+    title: row.title,
     hasDescription: row.hasDescription === true || Number(row.hasDescription) === 1,
     labels: labels.map((each) => each.id),
     assignees: assignees.map((each) => each.id),
@@ -1336,6 +1503,16 @@ export async function deleteWorkspace(tx: Database, workspaceId: string): Promis
   const t = tablesOf(tx);
   // Set-based: a workspace can hold 500 boards, and a statement for each would be thousands.
   const inBoards = sql`board_id IN (SELECT id FROM ${t.board} WHERE workspace_id = ${workspaceId})`;
+  // Every holder's record of its keys and its boards' keys (RFC 0001 §3.3), while the boards are still there to name them.
+  // So do the keys waiting to be handed on, to anyone, by core or by link (task 20.4 slice (c)).
+  for (const table of [t.contentKey, t.contentGrant, t.contentLink])
+    await dbAll(
+      tx,
+      sql`DELETE FROM ${table}
+          WHERE (scope = 'workspace' AND scope_id = ${workspaceId})
+             OR (scope = 'board' AND scope_id IN (SELECT id FROM ${t.board} WHERE workspace_id = ${workspaceId}))
+          RETURNING 1 AS one`,
+    );
   for (const table of BOARD_TABLES)
     await dbAll(tx, sql`DELETE FROM ${tablesOf(tx)[table]} WHERE ${inBoards} RETURNING 1 AS one`);
   await dbAll(
@@ -1376,5 +1553,10 @@ async function deleteBoard(tx: Database, boardId: string): Promise<void> {
   for (const table of BOARD_TABLES)
     await dbAll(tx, sql`DELETE FROM ${t[table]} WHERE board_id = ${boardId} RETURNING 1 AS one`);
   await dbAll(tx, sql`DELETE FROM ${t.notice} WHERE board_id = ${boardId} RETURNING 1 AS one`);
+  for (const table of [t.contentKey, t.contentGrant, t.contentLink])
+    await dbAll(
+      tx,
+      sql`DELETE FROM ${table} WHERE scope = 'board' AND scope_id = ${boardId} RETURNING 1 AS one`,
+    );
   await dbAll(tx, sql`DELETE FROM ${t.board} WHERE id = ${boardId} RETURNING 1 AS one`);
 }

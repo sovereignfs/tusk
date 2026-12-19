@@ -10,28 +10,61 @@ function problems(result: LoadResult): readonly string[] {
   return result.problems;
 }
 
+/**
+ * The least an instance needs to start: a way in, which with no core is Tusk's own accounts (auth.md §5), and so an address and a secret. A test that
+ * names one of these, or its file, gives its own.
+ */
+const SIGN_IN: Record<string, string> = {
+  TUSK_URL: 'http://localhost:3000',
+  TUSK_AUTH_SECRET: 'config-test-secret-0123456789abcdef-0123',
+};
+
+function load(
+  env: Parameters<typeof loadConfig>[0],
+  readFile?: Parameters<typeof loadConfig>[1],
+): LoadResult {
+  const given = Object.keys(env);
+  const base = Object.fromEntries(
+    Object.entries(SIGN_IN).filter(
+      ([name]) => !given.some((g) => g === name || g === `${name}_FILE`),
+    ),
+  );
+  return loadConfig({ ...base, ...env }, readFile);
+}
+
 describe('loadConfig', () => {
-  it('accepts no settings at all, and the database is then an sqld service at its default address', () => {
-    const result = loadConfig({});
+  it('accepts an address and a secret alone, and the database is then an sqld service at its default address', () => {
+    const result = load({});
     expect(result).toMatchObject({
       ok: true,
-      config: { url: undefined, worker: true, database: { database: { form: 'sqld' } } },
+      config: {
+        url: 'http://localhost:3000',
+        worker: true,
+        database: { database: { form: 'sqld' } },
+        auth: { local: true, sovereign: undefined },
+      },
     });
   });
 
+  it('does not start with no settings at all: Tusk’s own accounts are on by default, and need an address and a secret', () => {
+    const all = problems(loadConfig({})).join(' ');
+    expect(all).toContain('TUSK_URL');
+    expect(all).toContain('TUSK_AUTH_SECRET');
+  });
+
   it('reports a wrong database setting with the others, naming it', () => {
-    const [problem] = problems(loadConfig({ TUSK_DB_DIALECT: 'mysql' }));
+    const [problem] = problems(load({ TUSK_DB_DIALECT: 'mysql' }));
     expect(problem).toContain('TUSK_DB_DIALECT');
   });
 
   it('reads the PostgreSQL address from a file, and keeps it out of what it reports', () => {
-    const result = loadConfig(
+    const result = load(
       { TUSK_DB_DIALECT: 'postgres', TUSK_POSTGRES_URL_FILE: '/run/db' },
       () => 'postgres://u:hunter2@db:5432/tusk\n',
     );
     expect(result).toMatchObject({ ok: true });
     const bad = problems(
-      loadConfig(
+      load(
         { TUSK_DB_DIALECT: 'postgres', TUSK_POSTGRES_URL_FILE: '/run/db' },
         () => 'hunter2 is not a url',
       ),
@@ -41,7 +74,7 @@ describe('loadConfig', () => {
 
   describe('TUSK_URL', () => {
     it('keeps the origin of an https address', () => {
-      expect(loadConfig({ TUSK_URL: 'https://tusk.example.com/' })).toMatchObject({
+      expect(load({ TUSK_URL: 'https://tusk.example.com/' })).toMatchObject({
         ok: true,
         config: { url: 'https://tusk.example.com' },
       });
@@ -53,11 +86,11 @@ describe('loadConfig', () => {
       'http://[::1]:3000',
       'http://x.localhost',
     ])('allows plain http on this machine: %s', (url) => {
-      expect(loadConfig({ TUSK_URL: url }).ok).toBe(true);
+      expect(load({ TUSK_URL: url }).ok).toBe(true);
     });
 
     it('refuses plain http anywhere else, naming the setting and not the value', () => {
-      const [problem] = problems(loadConfig({ TUSK_URL: 'http://tusk.example.com' }));
+      const [problem] = problems(load({ TUSK_URL: 'http://tusk.example.com' }));
       expect(problem).toContain('TUSK_URL');
       expect(problem).not.toContain('tusk.example.com');
     });
@@ -69,7 +102,7 @@ describe('loadConfig', () => {
       ['a query', 'https://tusk.example.com/?a=1'],
       ['a user name', 'https://me:secret@tusk.example.com'],
     ])('refuses %s, and never prints it', (_what, url) => {
-      const result = problems(loadConfig({ TUSK_URL: url }));
+      const result = problems(load({ TUSK_URL: url }));
       expect(result.join(' ')).toContain('TUSK_URL');
       expect(result.join(' ')).not.toContain('secret');
       expect(result.join(' ')).not.toContain(url);
@@ -78,31 +111,23 @@ describe('loadConfig', () => {
 
   describe('TUSK_WORKER', () => {
     it('is on unless it says off', () => {
-      expect(loadConfig({ TUSK_WORKER: 'off' })).toMatchObject({ config: { worker: false } });
-      expect(loadConfig({ TUSK_WORKER: 'on' })).toMatchObject({ config: { worker: true } });
+      expect(load({ TUSK_WORKER: 'off' })).toMatchObject({ config: { worker: false } });
+      expect(load({ TUSK_WORKER: 'on' })).toMatchObject({ config: { worker: true } });
     });
 
     it('refuses anything else', () => {
-      expect(problems(loadConfig({ TUSK_WORKER: 'yes' }))[0]).toContain('TUSK_WORKER');
+      expect(problems(load({ TUSK_WORKER: 'yes' }))[0]).toContain('TUSK_WORKER');
     });
   });
 
   describe('TUSK_DB_ENCRYPTION', () => {
-    const KEY = 'a'.repeat(64);
-    it('is off unless it says on, and on needs the instance key', () => {
-      expect(loadConfig({})).toMatchObject({ config: { operatorEncryption: false } });
-      expect(loadConfig({ TUSK_DB_ENCRYPTION: 'off' })).toMatchObject({
-        config: { operatorEncryption: false },
-      });
-      expect(loadConfig({ TUSK_DB_ENCRYPTION: 'on', TUSK_ENCRYPTION_KEY: KEY })).toMatchObject({
-        config: { operatorEncryption: true },
-      });
-      const without = problems(loadConfig({ TUSK_DB_ENCRYPTION: 'on' }));
-      expect(without.join(' ')).toContain('TUSK_DB_ENCRYPTION=on needs TUSK_ENCRYPTION_KEY');
-      expect(without.join(' ')).not.toContain(KEY);
-      expect(problems(loadConfig({ TUSK_DB_ENCRYPTION: 'yes' }))[0]).toContain(
-        'TUSK_DB_ENCRYPTION',
-      );
+    it('is gone: any value stops the server, saying to remove it and how to bring the data over', () => {
+      expect(load({})).toMatchObject({ ok: true });
+      for (const value of ['on', 'off']) {
+        const said = problems(load({ TUSK_DB_ENCRYPTION: value })).join(' ');
+        expect(said).toContain('TUSK_DB_ENCRYPTION is gone');
+        expect(said).toContain('export');
+      }
     });
   });
 
@@ -117,15 +142,13 @@ describe('loadConfig', () => {
       TUSK_VAPID_SUBJECT: 'mailto:admin@example.com',
     };
     it('is off with none, and on with all three', () => {
-      expect(loadConfig({})).toMatchObject({ config: { push: undefined } });
-      expect(loadConfig(given)).toMatchObject({
+      expect(load({})).toMatchObject({ config: { push: undefined } });
+      expect(load(given)).toMatchObject({
         config: {
           push: { publicKey: PUBLIC, privateKey: PRIVATE, subject: 'mailto:admin@example.com' },
         },
       });
-      expect(loadConfig({ ...given, TUSK_VAPID_SUBJECT: 'https://tusk.example.com' }).ok).toBe(
-        true,
-      );
+      expect(load({ ...given, TUSK_VAPID_SUBJECT: 'https://tusk.example.com' }).ok).toBe(true);
     });
     it('stops, naming the setting and never its value, for a key or an address that is not what a push service takes', () => {
       for (const [name, value] of [
@@ -134,7 +157,7 @@ describe('loadConfig', () => {
         ['TUSK_VAPID_SUBJECT', 'admin@example.com'],
         ['TUSK_VAPID_SUBJECT', 'http://tusk.example.com'],
       ] as const) {
-        const result = loadConfig({ ...given, [name]: value });
+        const result = load({ ...given, [name]: value });
         const said = problems(result).join(' ');
         expect(said, name).toContain(name);
         expect(said).not.toContain(value);
@@ -144,11 +167,11 @@ describe('loadConfig', () => {
 
   describe('TUSK_GITHUB_API_URL', () => {
     it('is GitHub itself unless it names another, and keeps the path of an Enterprise Server', () => {
-      expect(loadConfig({})).toMatchObject({ config: { githubApiUrl: 'https://api.github.com' } });
-      expect(loadConfig({ TUSK_GITHUB_API_URL: 'https://ghe.example.com/api/v3/' })).toMatchObject({
+      expect(load({})).toMatchObject({ config: { githubApiUrl: 'https://api.github.com' } });
+      expect(load({ TUSK_GITHUB_API_URL: 'https://ghe.example.com/api/v3/' })).toMatchObject({
         config: { githubApiUrl: 'https://ghe.example.com/api/v3' },
       });
-      expect(loadConfig({ TUSK_GITHUB_API_URL: 'http://localhost:4010' })).toMatchObject({
+      expect(load({ TUSK_GITHUB_API_URL: 'http://localhost:4010' })).toMatchObject({
         config: { githubApiUrl: 'http://localhost:4010' },
       });
     });
@@ -159,7 +182,7 @@ describe('loadConfig', () => {
       'https://ghe.example.com?x=1',
       'not an address',
     ])('stops the server on %s, naming the setting and not the address', (value) => {
-      const result = problems(loadConfig({ TUSK_GITHUB_API_URL: value })).join(' ');
+      const result = problems(load({ TUSK_GITHUB_API_URL: value })).join(' ');
       expect(result).toContain('TUSK_GITHUB_API_URL');
       expect(result).not.toContain(value);
     });
@@ -178,22 +201,23 @@ describe('loadConfig', () => {
       ['TUSK_VAPID_PUBLIC_KEY', 'Web Push'],
       ['TUSK_GITHUB_APP_ID', 'the GitHub App'],
     ])('stops on %s given alone', (name, what) => {
-      const [problem] = problems(loadConfig({ [name]: 'value-that-must-not-appear' }));
+      const [problem] = problems(load({ [name]: 'value-that-must-not-appear' }));
       expect(problem).toContain(what);
       expect(problem).not.toContain('value-that-must-not-appear');
     });
 
     it('names what is missing', () => {
       const [problem] = problems(
-        loadConfig({ TUSK_CORE_URL: 'https://core.example.com', TUSK_CORE_CLIENT_ID: 'a' }),
+        load({ TUSK_CORE_URL: 'https://core.example.com', TUSK_CORE_CLIENT_ID: 'a' }),
       );
       expect(problem).toContain('TUSK_CORE_CLIENT_SECRET is missing');
     });
 
     it('accepts all of a group', () => {
       expect(
-        loadConfig({
+        load({
           ...SIGNED_IN,
+          TUSK_ENCRYPTION_KEY: 'a'.repeat(64),
           TUSK_CORE_URL: 'https://core.example.com',
           TUSK_CORE_CLIENT_ID: 'a',
           TUSK_CORE_CLIENT_SECRET: 'b',
@@ -203,9 +227,10 @@ describe('loadConfig', () => {
 
     it('counts a secret given as a file as given', () => {
       const files: Record<string, string> = { '/run/secret': 's3cret\n' };
-      const result = loadConfig(
+      const result = load(
         {
           ...SIGNED_IN,
+          TUSK_ENCRYPTION_KEY: 'a'.repeat(64),
           TUSK_CORE_URL: 'https://core.example.com',
           TUSK_CORE_CLIENT_ID: 'a',
           TUSK_CORE_CLIENT_SECRET_FILE: '/run/secret',
@@ -216,12 +241,10 @@ describe('loadConfig', () => {
     });
 
     it('stops on an SMTP host with no sender', () => {
-      expect(problems(loadConfig({ TUSK_SMTP_HOST: 'smtp.example.com' }))[0]).toContain(
-        'TUSK_SMTP_FROM',
+      expect(problems(load({ TUSK_SMTP_HOST: 'smtp.example.com' }))[0]).toContain('TUSK_SMTP_FROM');
+      expect(load({ TUSK_SMTP_HOST: 'smtp.example.com', TUSK_SMTP_FROM: 'Tasks <a@b.c>' }).ok).toBe(
+        true,
       );
-      expect(
-        loadConfig({ TUSK_SMTP_HOST: 'smtp.example.com', TUSK_SMTP_FROM: 'Tasks <a@b.c>' }).ok,
-      ).toBe(true);
     });
   });
 
@@ -231,26 +254,26 @@ describe('loadConfig', () => {
     const ringOf = (result: LoadResult) => (result.ok ? result.config.encryption : undefined);
 
     it('is optional: with none there is no ring, and nothing is wrong', () => {
-      const result = loadConfig({});
+      const result = load({});
       expect(result.ok && result.config.encryption).toBeUndefined();
     });
 
     it('is read in base64, URL-safe base64 and hex, from the setting or its file, and known by a fingerprint', () => {
       for (const text of [key.toString('base64'), key.toString('base64url'), key.toString('hex')]) {
-        const ring = ringOf(loadConfig({ TUSK_ENCRYPTION_KEY: text }));
+        const ring = ringOf(load({ TUSK_ENCRYPTION_KEY: text }));
         expect(ring?.current.key.equals(key), text).toBe(true);
         expect(ring?.current.fingerprint).toMatch(/^[0-9a-f]{16}$/);
         expect(ring?.previous).toBeUndefined();
       }
       const fromFile = ringOf(
-        loadConfig({ TUSK_ENCRYPTION_KEY_FILE: '/run/key' }, () => `${key.toString('base64')}\n`),
+        load({ TUSK_ENCRYPTION_KEY_FILE: '/run/key' }, () => `${key.toString('base64')}\n`),
       );
       expect(fromFile?.current.key.equals(key)).toBe(true);
     });
 
     it('may have the key it replaces beside it, for the restart that moves the credentials', () => {
       const ring = ringOf(
-        loadConfig({
+        load({
           TUSK_ENCRYPTION_KEY: key.toString('hex'),
           TUSK_ENCRYPTION_KEY_PREVIOUS: other.toString('hex'),
         }),
@@ -262,25 +285,25 @@ describe('loadConfig', () => {
 
     it('stops the server for a key that is not one, a previous key with no current one, and the same key twice, naming the setting and never its value', () => {
       const secret = 'hunter2-NOT-A-KEY';
-      const wrong = problems(loadConfig({ TUSK_ENCRYPTION_KEY: secret }));
+      const wrong = problems(load({ TUSK_ENCRYPTION_KEY: secret }));
       expect(wrong.join(' ')).toContain('TUSK_ENCRYPTION_KEY is not a key');
       expect(
-        problems(loadConfig({ TUSK_ENCRYPTION_KEY: Buffer.alloc(16).toString('hex') })).join(' '),
+        problems(load({ TUSK_ENCRYPTION_KEY: Buffer.alloc(16).toString('hex') })).join(' '),
       ).toContain('not a key');
       expect(
         problems(
-          loadConfig({
+          load({
             TUSK_ENCRYPTION_KEY: key.toString('hex'),
             TUSK_ENCRYPTION_KEY_PREVIOUS: secret,
           }),
         ).join(' '),
       ).toContain('TUSK_ENCRYPTION_KEY_PREVIOUS is not a key');
       expect(
-        problems(loadConfig({ TUSK_ENCRYPTION_KEY_PREVIOUS: key.toString('hex') })).join(' '),
+        problems(load({ TUSK_ENCRYPTION_KEY_PREVIOUS: key.toString('hex') })).join(' '),
       ).toContain('no TUSK_ENCRYPTION_KEY to move');
       expect(
         problems(
-          loadConfig({
+          load({
             TUSK_ENCRYPTION_KEY: key.toString('hex'),
             TUSK_ENCRYPTION_KEY_PREVIOUS: key.toString('base64'),
           }),
@@ -289,7 +312,7 @@ describe('loadConfig', () => {
       for (const message of [
         ...wrong,
         ...problems(
-          loadConfig({
+          load({
             TUSK_ENCRYPTION_KEY: key.toString('hex'),
             TUSK_ENCRYPTION_KEY_PREVIOUS: secret,
           }),
@@ -301,14 +324,14 @@ describe('loadConfig', () => {
 
   it('reports every problem at once, so that one run fixes them all', () => {
     const result = problems(
-      loadConfig({ TUSK_URL: 'tusk', TUSK_WORKER: 'x', TUSK_VAPID_PUBLIC_KEY: 'k' }),
+      load({ TUSK_URL: 'tusk', TUSK_WORKER: 'x', TUSK_VAPID_PUBLIC_KEY: 'k' }),
     );
     expect(result).toHaveLength(3);
   });
 
   it('turns an unreadable secret file into a problem that names the variable and not the path', () => {
     const result = problems(
-      loadConfig({ TUSK_AUTH_SECRET_FILE: '/run/secrets/nowhere' }, () => {
+      load({ TUSK_AUTH_SECRET_FILE: '/run/secrets/nowhere' }, () => {
         throw new Error('ENOENT /run/secrets/nowhere');
       }),
     );
@@ -348,9 +371,9 @@ describe('reading the environment', () => {
       ok: false,
       problems: ['TUSK_AUTH_SECRET is set together with TUSK_AUTH_SECRET_FILE; set only one.'],
     });
-    expect(
-      problems(loadConfig({ TUSK_AUTH_SECRET: 'plain', TUSK_AUTH_SECRET_FILE: '/f' })),
-    ).toHaveLength(1);
+    expect(problems(load({ TUSK_AUTH_SECRET: 'plain', TUSK_AUTH_SECRET_FILE: '/f' }))).toHaveLength(
+      1,
+    );
   });
 
   it('refuses a file for a setting that is not a secret, rather than ignoring it', () => {
@@ -394,7 +417,7 @@ describe('reading the environment', () => {
       TUSK_GITHUB_APP_PRIVATE_KEY: pem,
     };
     const appOf = (env: Record<string, string | undefined>) => {
-      const result = loadConfig(env);
+      const result = load(env);
       if (!result.ok) throw new Error(result.problems.join(' '));
       return result.config.githubApp;
     };
@@ -407,7 +430,7 @@ describe('reading the environment', () => {
     });
 
     it('reads the secrets from files', () => {
-      const result = loadConfig(
+      const result = load(
         { ...APP, TUSK_GITHUB_APP_PRIVATE_KEY: undefined, TUSK_GITHUB_APP_PRIVATE_KEY_FILE: '/k' },
         () => pem,
       );
@@ -416,16 +439,16 @@ describe('reading the environment', () => {
 
     it('stops the server on a key that is not a key, an id that is not a number, and no address, naming the setting and no value', () => {
       const bad = problems(
-        loadConfig({ ...APP, TUSK_GITHUB_APP_PRIVATE_KEY: 'not-a-key-secret-value' }),
+        load({ ...APP, TUSK_GITHUB_APP_PRIVATE_KEY: 'not-a-key-secret-value' }),
       ).join(' ');
       expect(bad).toContain('TUSK_GITHUB_APP_PRIVATE_KEY');
       expect(bad).not.toContain('not-a-key-secret-value');
-      expect(problems(loadConfig({ ...APP, TUSK_GITHUB_APP_ID: 'abc' })).join(' ')).toContain(
+      expect(problems(load({ ...APP, TUSK_GITHUB_APP_ID: 'abc' })).join(' ')).toContain(
         'TUSK_GITHUB_APP_ID',
       );
-      expect(problems(loadConfig({ ...APP, TUSK_URL: undefined })).join(' ')).toContain('TUSK_URL');
+      expect(problems(load({ ...APP, TUSK_URL: undefined })).join(' ')).toContain('TUSK_URL');
       expect(
-        problems(loadConfig({ ...APP, TUSK_GITHUB_APP_WEBHOOK_SECRET: undefined })).join(' '),
+        problems(load({ ...APP, TUSK_GITHUB_APP_WEBHOOK_SECRET: undefined })).join(' '),
       ).toContain('TUSK_GITHUB_APP_WEBHOOK_SECRET');
     });
   });

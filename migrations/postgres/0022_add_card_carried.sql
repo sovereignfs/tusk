@@ -1,0 +1,1 @@
+ALTER TABLE "tusk"."card" ADD COLUMN "carried_at" bigint;

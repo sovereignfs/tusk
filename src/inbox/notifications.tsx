@@ -11,6 +11,7 @@ import {
   useState,
 } from 'react';
 import type { NoticeRow, NotificationsPage } from '../workspaces/format';
+import { useOpen } from '../boards/content-keys';
 
 /**
  * What a person is told, in the browser (DESIGN.md §16, tasks 8.8 and 8.9): **one copy, shared by the bell and by `/notifications`**, so that what one changes the other
@@ -90,13 +91,15 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   latest.current = notices;
   // A change in flight, so that a read that began before it does not put the old state back over it.
   const changing = useRef(0);
+  // What a notice names of something sealed is opened here (task 20.4).
+  const open = useOpen();
 
   const refresh = useCallback(async () => {
     const asked = changing.current;
     try {
       const reply = await fetch('/api/notifications', { cache: 'no-store' });
       if (!reply.ok) throw new Error('refused');
-      const page = (await reply.json()) as NotificationsPage;
+      const page = await open((await reply.json()) as NotificationsPage);
       if (asked !== changing.current) return;
       setNotices(merge(page.notices, latest.current));
       setUnread(page.unread);
@@ -107,7 +110,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       // Offline, or refused: what there was stays, and a first read that failed says so.
       setStatus((was) => (was === 'loading' ? 'failed' : was));
     }
-  }, []);
+  }, [open]);
 
   useEffect(() => {
     void refresh();
@@ -184,7 +187,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
             { cache: 'no-store' },
           );
           if (!reply.ok) return;
-          const page = (await reply.json()) as NotificationsPage;
+          const page = await open((await reply.json()) as NotificationsPage);
           setNotices((now) => {
             const have = new Set(now.map((each) => each.id));
             return [...now, ...page.notices.filter((each) => !have.has(each.id))];
@@ -196,7 +199,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       },
       refresh,
     }),
-    [notices, unread, more, status, change, refresh],
+    [notices, unread, more, status, change, refresh, open],
   );
 
   return <Context.Provider value={value}>{children}</Context.Provider>;

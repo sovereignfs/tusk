@@ -33,6 +33,8 @@ export function ShareDialog({
   const router = useRouter();
   const [picked, setPicked] = useState('');
   const [leaving, setLeaving] = useState(false);
+  // Someone about to be taken off the board: asked first, since what they already saw stays theirs and the rest is gone for them.
+  const [removing, setRemoving] = useState<{ accountId: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const me = people?.members.find((each) => each.you);
   // An archived board is read-only for everyone: its people are not changed until it is restored.
@@ -118,11 +120,7 @@ export function ShareDialog({
                           disabled={busy}
                           aria-label={`Remove ${person.name} from the board`}
                           onClick={() =>
-                            void act({
-                              op: 'boardMember.remove',
-                              boardId: board.id,
-                              accountId: person.accountId,
-                            })
+                            setRemoving({ accountId: person.accountId, name: person.name })
                           }
                         >
                           Remove
@@ -178,6 +176,33 @@ export function ShareDialog({
           </div>
         ) : null}
       </div>
+      {removing ? (
+        <ConfirmDialog
+          open
+          onClose={() => setRemoving(null)}
+          title={`Remove ${removing.name} from this board?`}
+          message={
+            board.visibility === 'private' ? (
+              <>
+                They will no longer see <strong>{board.name}</strong>, and nothing added to it from
+                now on reaches them. What they have already seen or exported stays with them.
+              </>
+            ) : (
+              <>
+                They are taken off <strong>{board.name}</strong> and its cards. The board is open to
+                its workspace, so they can still see it while they are in the workspace.
+              </>
+            )
+          }
+          confirmLabel="Remove"
+          destructive
+          onConfirm={() => {
+            const person = removing;
+            setRemoving(null);
+            void act({ op: 'boardMember.remove', boardId: board.id, accountId: person.accountId });
+          }}
+        />
+      ) : null}
       {leaving ? (
         <ConfirmDialog
           open

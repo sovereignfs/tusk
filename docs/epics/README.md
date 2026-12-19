@@ -25,24 +25,25 @@ _Status key: ✅ Done · ⏳ In progress · 📋 Planned · 🚧 Waits on a deci
 
 ## Epics
 
-| #   | Epic                                        | What it holds                                                                                  | Tasks |
-| --- | ------------------------------------------- | ---------------------------------------------------------------------------------------------- | ----- |
-| 1   | [Foundation](foundation.md)                 | Tooling, CI, configuration, the database, jobs, the shell, the image, the PWA                  | 11    |
-| 2   | [Accounts and sign-in](accounts.md)         | Local and Sovereign sign-in, Settings, deleting and handing on, notices, hosting               | 10    |
-| 3   | [The Desk](desk.md)                         | Access rules, lists, cards, checklist, order, undo, status, the Desk's screen, bulk            | 13    |
-| 4   | [Dates](dates.md)                           | One idea of today, due dates and times on both halves, overdue                                 | 3     |
-| 5   | [Recurrence](recurrence.md)                 | Rules, series, the next occurrence, editing                                                    | 5     |
-| 6   | [Views of the Desk](views.md)               | Starred, search; Today, swipe cards and Review on the phone (phase 2)                          | 5     |
-| 7   | [Interface](interface.md)                   | The shell, the phone's foundations, keyboard, accessibility; the phone's own screens (phase 2) | 9     |
-| 8   | [Inbox and notifications](notifications.md) | The Inbox; reminders, Push and email; the bell and the Inbox of what is assigned               | 9     |
-| 9   | [Portability](portability.md)               | Export and import of the Desk, a board, a workspace or everything; the tasks plugin's file     | 3     |
-| 10  | [Backup](backup.md)                         | Credentials at rest, the GitHub provider, connecting, manual and auto backups                  | 7     |
-| 11  | [Release](release.md)                       | Seed, documents, security review, releases, a real instance                                    | 6     |
-| 12  | [Sharing](sharing.md)                       | Superseded by epics 16 to 18                                                                   | 4     |
-| 13  | [Sync and offline](sync.md)                 | The change format, the endpoint, the local store, convergence, working offline                 | 7     |
-| 14  | [Encryption](encryption.md)                 | Personal keys for the Desk, encrypted sync, reminders by times, the operator-key mode          | 7     |
-| 15  | [The turn to Tusk](tusk.md)                 | The name, and the Desk's tables                                                                | 2     |
-| 16  | [Workspaces](workspaces.md)                 | Operations and roles, workspaces, their people, the boards index                               | 4     |
-| 17  | [Boards](boards.md)                         | A board and its lists, settings, visibility and joining, search, publishing, activity          | 6     |
-| 18  | [Cards on a board](cards.md)                | Cards in lists, the card dialog, labels, assignees, checklist, comments, moving and cloning    | 7     |
-| 19  | [The Planner](planner.md)                   | The feed of days, a day's block, adding from it, repeats as previews, start and end times      | 5     |
+| #   | Epic                                           | What it holds                                                                                  | Tasks |
+| --- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------- | ----- |
+| 1   | [Foundation](foundation.md)                    | Tooling, CI, configuration, the database, jobs, the shell, the image, the PWA                  | 11    |
+| 2   | [Accounts and sign-in](accounts.md)            | Local and Sovereign sign-in, Settings, deleting and handing on, notices, hosting               | 10    |
+| 3   | [The Desk](desk.md)                            | Access rules, lists, cards, checklist, order, undo, status, the Desk's screen, bulk            | 13    |
+| 4   | [Dates](dates.md)                              | One idea of today, due dates and times on both halves, overdue                                 | 3     |
+| 5   | [Recurrence](recurrence.md)                    | Rules, series, the next occurrence, editing                                                    | 5     |
+| 6   | [Views of the Desk](views.md)                  | Starred, search; Today, swipe cards and Review on the phone (phase 2)                          | 5     |
+| 7   | [Interface](interface.md)                      | The shell, the phone's foundations, keyboard, accessibility; the phone's own screens (phase 2) | 9     |
+| 8   | [Inbox and notifications](notifications.md)    | The Inbox; reminders, Push and email; the bell and the Inbox of what is assigned               | 9     |
+| 9   | [Portability](portability.md)                  | Export and import of the Desk, a board, a workspace or everything; the tasks plugin's file     | 3     |
+| 10  | [Backup](backup.md)                            | Credentials at rest, the GitHub provider, connecting, manual and auto backups                  | 7     |
+| 11  | [Release](release.md)                          | Seed, documents, security review, releases, a real instance                                    | 6     |
+| 12  | [Sharing](sharing.md)                          | Superseded by epics 16 to 18                                                                   | 4     |
+| 13  | [Sync and offline](sync.md)                    | The change format, the endpoint, the local store, convergence, working offline                 | 7     |
+| 14  | [Encryption](encryption.md)                    | Personal keys for the Desk, encrypted sync, reminders by times, the operator-key mode          | 7     |
+| 15  | [The turn to Tusk](tusk.md)                    | The name, and the Desk's tables                                                                | 2     |
+| 16  | [Workspaces](workspaces.md)                    | Operations and roles, workspaces, their people, the boards index                               | 4     |
+| 17  | [Boards](boards.md)                            | A board and its lists, settings, visibility and joining, search, publishing, activity          | 6     |
+| 18  | [Cards on a board](cards.md)                   | Cards in lists, the card dialog, labels, assignees, checklist, comments, moving and cloning    | 7     |
+| 19  | [The Planner](planner.md)                      | The feed of days, a day's block, adding from it, repeats as previews, start and end times      | 5     |
+| 20  | [The suite's sign-in and encryption](suite.md) | RFC 0001: the two modes, the app key, the Desk and workspaces sealed, the old keys removed     | 8     |

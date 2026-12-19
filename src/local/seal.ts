@@ -21,8 +21,8 @@ import type { LocalRow } from './rows';
  * its way out** (`openRows`), by the queries of `store.ts`. A screen and an action see plain fields and never ciphertext.
  *
  * A field is sealed under the key of the list it is in, and the row id, table and field are bound to it (`src/cipher/field.ts`). A list's key is made
- * when the list is, wrapped to the person's recipient, and kept in the list's own row as the field `key`, which is how it syncs, is purged and comes back
- * with the list, with nothing of its own to go wrong. **Moving a card re-seals it, its checklist and its series under the new list's key, in the same
+ * when the list is, wrapped under the person's Desk key (`src/cipher/list-key.ts`), and kept in the list's own row as the field `key`, which is how it
+ * syncs, is purged and comes back with the list, with nothing of its own to go wrong. **Moving a card re-seals it, its checklist and its series under the new list's key, in the same
  * mutation.** A list with no key on an account that has a key is a fault, and **a change to it is refused here rather than sent in the clear.**
  */
 export class NoListKey extends Error {
@@ -85,27 +85,39 @@ export class DeskCipher {
   private readonly keys = new Map<string, Promise<CryptoKey | undefined>>();
   private readonly opened = new Map<string, Scalar>();
 
-  constructor(
-    private readonly identity: string | CryptoKey,
-    readonly recipient: string,
-  ) {}
+  constructor(private readonly deskKey: CryptoKey) {}
 
-  /** The browser key for a wrapped list key, found once. `undefined` if it is not one this identity opens. */
-  private keyOf(wrapped: string): Promise<CryptoKey | undefined> {
-    let found = this.keys.get(wrapped);
+  /** The browser key for a list's wrapped key, found once. `undefined` if it is not one these keys open. */
+  private keyOf(wrapped: string, listId: string): Promise<CryptoKey | undefined> {
+    const memo = `${listId}\u0000${wrapped}`;
+    let found = this.keys.get(memo);
     if (!found) {
-      found = unwrapListKey(wrapped, this.identity).then(importListKey, () => undefined);
-      this.keys.set(wrapped, found);
+      found = unwrapListKey(wrapped, this.deskKey, listId).then(
+        async (raw) => {
+          try {
+            return await importListKey(raw);
+          } finally {
+            raw.fill(0);
+          }
+        },
+        () => undefined,
+      );
+      this.keys.set(memo, found);
     }
     return found;
   }
 
-  /** Every list key of the Desk that this identity opens, as browser keys: what the service worker is given for a reminder that names a card (`src/reminders/wake.ts`). */
+  /** The browser key inside a list's wrapped key, for the list `listId`, or `undefined` if these keys do not open it: for a sealed file of this Desk. */
+  openListKey(wrapped: string, listId: string): Promise<CryptoKey | undefined> {
+    return this.keyOf(wrapped, listId);
+  }
+
+  /** Every list key of the Desk that these keys open, as browser keys: what the service worker is given for a reminder that names a card (`src/reminders/wake.ts`). */
   async listKeys(db: LocalDatabase): Promise<CryptoKey[]> {
     const found: CryptoKey[] = [];
     for (const list of (await db.getAll('desk_list')) as LocalRow[]) {
       const wrapped = keyOfRow(list);
-      const key = wrapped === undefined ? undefined : await this.keyOf(wrapped);
+      const key = wrapped === undefined ? undefined : await this.keyOf(wrapped, list.id);
       if (key) found.push(key);
     }
     return found;
@@ -131,7 +143,7 @@ export class DeskCipher {
       if (!found) {
         found = (async () => {
           const wrapped = keyOfRow((await db.get('desk_list', listId)) as LocalRow | undefined);
-          return wrapped === undefined ? undefined : this.keyOf(wrapped);
+          return wrapped === undefined ? undefined : this.keyOf(wrapped, listId);
         })();
         lists.set(listId, found);
       }
@@ -145,7 +157,7 @@ export class DeskCipher {
         const found: CryptoKey[] = [];
         for (const list of (await db.getAll('desk_list')) as LocalRow[]) {
           const wrapped = keyOfRow(list);
-          const key = wrapped === undefined ? undefined : await this.keyOf(wrapped);
+          const key = wrapped === undefined ? undefined : await this.keyOf(wrapped, list.id);
           if (key) found.push(key);
         }
         return found;
@@ -235,7 +247,7 @@ export class DeskCipher {
       const have = (await db.get('desk_list', change.id)) as LocalRow | undefined;
       if (have && !(options.adopt && keyOfRow(have) === undefined)) continue;
       const raw = newListKey();
-      const wrapped = await wrapListKey(raw, this.recipient);
+      const wrapped = await wrapListKey(raw, this.deskKey, change.id);
       made.set(change.id, { wrapped, key: await importListKey(raw) });
       raw.fill(0);
     }
@@ -249,7 +261,7 @@ export class DeskCipher {
       const fresh = made.get(listId);
       if (fresh) return fresh.key;
       const wrapped = keyOfRow((await db.get('desk_list', listId)) as LocalRow | undefined);
-      const key = wrapped === undefined ? undefined : await this.keyOf(wrapped);
+      const key = wrapped === undefined ? undefined : await this.keyOf(wrapped, listId);
       if (!key) throw new NoListKey();
       return key;
     };

@@ -2,10 +2,11 @@ import { sql } from 'drizzle-orm';
 import type { Directory } from '../auth/directory';
 import type { Database } from '../db/client';
 import { dbAll, dbGet, transaction } from '../db/exec';
-import type { BoardPart, WorkspacePart } from '../portability/format';
+import { hasSealed, readSealed } from '../cipher/sealed-form';
+import type { BoardPart, TuskExport, WorkspacePart } from '../portability/format';
 import { write } from './activity';
 import { WORKSPACE_LIMITS } from './format';
-import { seal, sealText } from './content';
+
 import { tablesOf } from './tables';
 import { workspacesOf } from './can';
 
@@ -18,7 +19,66 @@ import { workspacesOf } from './can';
  *
  * What the caller must have done before: read the file with `validateFile`, which the server does again, since it takes nothing from a browser on trust.
  */
-export type ImportRefusal = 'not_found' | 'limit';
+export type ImportRefusal = 'not_found' | 'limit' | 'invalid';
+
+/**
+ * Whether a file's workspaces or boards hold anything sealed (RFC 0001 §5, task 20.5): a backup's are, until the browser opens them with the person's key.
+ * The server cannot, and would keep the ciphertext as text, so such a file is refused before anything is written. A sealed Desk is the browser's.
+ */
+export const sealedIn = (file: Pick<TuskExport, 'board' | 'workspace' | 'workspaces'>): boolean =>
+  hasSealed([file.board, file.workspace, file.workspaces]);
+
+/**
+ * **A part sealed in the browser** (task 20.5): for a person whose new workspaces and boards are sealed, the browser makes the import as it makes anything
+ * new: fresh ids for every row, a fresh keyring for each workspace and board at epoch 1, every text sealed for its own row, and the person's record of the
+ * keyring (`keyRecord`). The server takes such a part with its ids as given, holds each value to that form, as an operation's are held
+ * (`content-check.ts`), and keeps the record; one without a record must hold nothing sealed. A value that is not where it says is `invalid`, and the
+ * whole import with it.
+ */
+function holdTo(
+  sealed: boolean,
+  value: string | null,
+  target: {
+    scope: 'workspace' | 'board';
+    scopeId: string;
+    table: string;
+    row: string;
+    column: string;
+  },
+): void {
+  if (value === null || value === '') return;
+  const read = readSealed(value);
+  if (!sealed) {
+    if (read) throw new Refused('invalid');
+    return;
+  }
+  if (
+    !read ||
+    read.epoch !== 1 ||
+    read.target.scope !== target.scope ||
+    read.target.scopeId !== target.scopeId ||
+    read.target.table !== target.table ||
+    read.target.row !== target.row ||
+    read.target.column !== target.column
+  )
+    throw new Refused('invalid');
+}
+
+/** The importer's record of a sealed container's keyring, at epoch 1, kept as a create keeps it. */
+async function keepRecord(
+  tx: Database,
+  scope: 'workspace' | 'board',
+  scopeId: string,
+  accountId: string,
+  record: string,
+  now: number,
+): Promise<void> {
+  await dbAll(
+    tx,
+    sql`INSERT INTO ${tablesOf(tx).contentKey} (scope, scope_id, account_id, epoch, record, created_at, updated_at)
+        VALUES (${scope}, ${scopeId}, ${accountId}, 1, ${record}, ${now}, ${now}) RETURNING account_id`,
+  );
+}
 
 export interface Imported {
   readonly workspaces: number;
@@ -76,36 +136,49 @@ async function insertBoard(
   counts: Counts,
 ): Promise<void> {
   const t = tablesOf(tx);
-  const boardId = crypto.randomUUID();
+  const sealed = board.keyRecord !== undefined;
+  // A sealed part's rows keep the ids its values are sealed for; any other is given new ones.
+  const idOf = (given: string) => (sealed ? given : crypto.randomUUID());
+  const boardId = idOf(board.id);
+  const at = (table: string, row: string, column: string) =>
+    ({ scope: 'board', scopeId: boardId, table, row, column }) as const;
+  holdTo(sealed, board.name, at('board', boardId, 'name'));
+  holdTo(sealed, board.description, at('board', boardId, 'description'));
   const run = (query: ReturnType<typeof sql>) => dbAll(tx, query);
   await run(
-    sql`INSERT INTO ${t.board} (id, workspace_id, name, color, description, visibility, archived_at, version, created_by, created_at, updated_at)
-        VALUES (${boardId}, ${workspaceId}, ${sealText('board', boardId, 'name', board.name)}, ${board.color}, ${seal('board', boardId, 'description', board.description)}, ${board.visibility}, NULL, 1, ${accountId}, ${now}, ${now}) RETURNING id`,
+    sql`INSERT INTO ${t.board} (id, workspace_id, name, color, description, visibility, archived_at, version, key_epoch, created_by, created_at, updated_at)
+        VALUES (${boardId}, ${workspaceId}, ${board.name}, ${board.color}, ${board.description}, ${board.visibility}, NULL, 1, ${sealed ? 1 : null}, ${accountId}, ${now}, ${now}) RETURNING id`,
   );
+  if (board.keyRecord !== undefined)
+    await keepRecord(tx, 'board', boardId, accountId, board.keyRecord, now);
   await run(
     sql`INSERT INTO ${t.boardMember} (board_id, account_id, workspace_id, role, created_at) VALUES (${boardId}, ${accountId}, ${workspaceId}, 'owner', ${now}) RETURNING account_id`,
   );
 
   const labelIds = new Map<string, string>();
   for (const label of board.labels) {
-    const id = crypto.randomUUID();
+    const id = idOf(label.id);
+    holdTo(sealed, label.name, at('label', id, 'name'));
     labelIds.set(label.id, id);
     await run(
-      sql`INSERT INTO ${t.label} (id, board_id, name, color, created_at) VALUES (${id}, ${boardId}, ${sealText('label', id, 'name', label.name)}, ${label.color}, ${now}) RETURNING id`,
+      sql`INSERT INTO ${t.label} (id, board_id, name, color, created_at) VALUES (${id}, ${boardId}, ${label.name}, ${label.color}, ${now}) RETURNING id`,
     );
   }
   const onBoard = new Set<string>([accountId]);
   for (const list of board.lists) {
-    const listId = crypto.randomUUID();
+    const listId = idOf(list.id);
+    holdTo(sealed, list.name, at('board_list', listId, 'name'));
     await run(
-      sql`INSERT INTO ${t.boardList} (id, board_id, name, position, created_at, updated_at) VALUES (${listId}, ${boardId}, ${sealText('board_list', listId, 'name', list.name)}, ${list.position}, ${now}, ${now}) RETURNING id`,
+      sql`INSERT INTO ${t.boardList} (id, board_id, name, position, created_at, updated_at) VALUES (${listId}, ${boardId}, ${list.name}, ${list.position}, ${now}, ${now}) RETURNING id`,
     );
     for (const card of list.cards) {
-      const cardId = crypto.randomUUID();
+      const cardId = idOf(card.id);
+      holdTo(sealed, card.title, at('card', cardId, 'title'));
+      holdTo(sealed, card.description, at('card', cardId, 'description'));
       counts.cards += 1;
       await run(
         sql`INSERT INTO ${t.card} (id, board_id, list_id, title, description, due_date, due_time, due_end, position, archived_at, created_by, created_at, updated_at)
-            VALUES (${cardId}, ${boardId}, ${listId}, ${sealText('card', cardId, 'title', card.title)}, ${seal('card', cardId, 'description', card.description === '' ? null : card.description)}, ${card.dueDate}, ${card.dueTime}, ${card.dueEnd}, ${card.position},
+            VALUES (${cardId}, ${boardId}, ${listId}, ${card.title}, ${card.description === '' ? null : card.description}, ${card.dueDate}, ${card.dueTime}, ${card.dueEnd}, ${card.position},
                     ${card.archived ? now : null}, ${accountId}, ${now}, ${now}) RETURNING id`,
       );
       for (const label of card.labels) {
@@ -116,10 +189,11 @@ async function insertBoard(
           );
       }
       for (const item of card.checklist) {
-        const itemId = crypto.randomUUID();
+        const itemId = idOf(item.id);
+        holdTo(sealed, item.title, at('checklist_item', itemId, 'title'));
         await run(
           sql`INSERT INTO ${t.checklistItem} (id, card_id, board_id, title, completed_at, position, created_at)
-              VALUES (${itemId}, ${cardId}, ${boardId}, ${sealText('checklist_item', itemId, 'title', item.title)}, ${item.completedAt}, ${item.position}, ${now}) RETURNING id`,
+              VALUES (${itemId}, ${cardId}, ${boardId}, ${item.title}, ${item.completedAt}, ${item.position}, ${now}) RETURNING id`,
         );
       }
       const assigned = new Set<string>();
@@ -236,11 +310,21 @@ export async function importWorkspaces(
       if (Number(made?.n ?? 0) + workspaces.length > WORKSPACE_LIMITS.workspacesPerAccount)
         throw new Refused('limit');
       for (const workspace of workspaces) {
-        const id = crypto.randomUUID();
+        const sealed = workspace.keyRecord !== undefined;
+        const id = sealed ? workspace.id : crypto.randomUUID();
+        holdTo(sealed, workspace.name, {
+          scope: 'workspace',
+          scopeId: id,
+          table: 'workspace',
+          row: id,
+          column: 'name',
+        });
         await dbAll(
           tx,
-          sql`INSERT INTO ${t.workspace} (id, name, created_by, created_at, updated_at) VALUES (${id}, ${sealText('workspace', id, 'name', workspace.name)}, ${accountId}, ${now}, ${now}) RETURNING id`,
+          sql`INSERT INTO ${t.workspace} (id, name, key_epoch, created_by, created_at, updated_at) VALUES (${id}, ${workspace.name}, ${sealed ? 1 : null}, ${accountId}, ${now}, ${now}) RETURNING id`,
         );
+        if (workspace.keyRecord !== undefined)
+          await keepRecord(tx, 'workspace', id, accountId, workspace.keyRecord, now);
         await dbAll(
           tx,
           sql`INSERT INTO ${t.workspaceMember} (workspace_id, account_id, role, added_by, created_at) VALUES (${id}, ${accountId}, 'owner', ${accountId}, ${now}) RETURNING account_id`,

@@ -2,6 +2,8 @@
 
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
+import { useAppKey } from '../../appkey/keys';
+import { forgetKey } from '../../cipher/vault';
 import { leaveDevice } from '../../sync/signout';
 import { useOptionalSync } from '../../sync/react';
 import { ConfirmDialog, UserMenu } from '@sovereignfs/ui';
@@ -22,6 +24,7 @@ export function AccountMenu({
   email: string;
 }) {
   const client = useOptionalSync();
+  const appKey = useAppKey();
   const router = useRouter();
   // The dialog is a promise the flow awaits: it resolves true to leave anyway and false to stay.
   const [unsent, setUnsent] = useState<number | null>(null);
@@ -32,6 +35,13 @@ export function AccountMenu({
   async function signOut() {
     setOffline(false);
     setLeaving(true);
+    // Where to go afterwards, asked while the session is still there: core's sign-out for a session that came from core, which decides
+    // whether it ends core's session too (auth.md §8).
+    const throughCore = await fetch('/api/account/sign-out', { cache: 'no-store' })
+      .then(async (reply) =>
+        reply.ok ? ((await reply.json()) as { url: string | null }).url : null,
+      )
+      .catch(() => null);
     const channel = new BroadcastChannel(`tusk-${accountId}`);
     const result = await leaveDevice({
       accountId,
@@ -47,11 +57,16 @@ export function AccountMenu({
         if (error && error.status !== 401) throw new Error('could not sign out');
       },
       announce: () => channel.postMessage({ type: 'left' }),
+      // The Desk's key and the app key both go: a shared computer holds no key of a person who has left (RFC 0001 §3.1).
+      forgetKey: async () => {
+        await forgetKey(accountId).catch(() => undefined);
+        await appKey.forget();
+      },
     });
     channel.close();
     setUnsent(null);
     setLeaving(false);
-    if (result.status === 'left') window.location.assign('/');
+    if (result.status === 'left') window.location.assign(throughCore ?? '/');
     if (result.status === 'offline') setOffline(true);
   }
 

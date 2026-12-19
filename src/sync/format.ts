@@ -42,7 +42,7 @@ export type Fields = Readonly<Record<string, FieldValue>>;
  * is the one a new row cannot do without.
  */
 export const FIELD_NAMES = {
-  // `key` is the list's key, wrapped to the person's age recipient (§9.2, §23.3): structure, and always plain, since it is already sealed and the server must
+  // `key` is the list's key, wrapped under the person's Desk key (§9.2, §23.3): structure, and always plain, since it is already sealed and the server must
   // keep it for a device that is new. It is set when the list is made and not again.
   desk_list: ['title', 'color', 'sort', 'showCompleted', 'filter', 'key'],
   // `startedAt` and `completedAt` are a card's status (§10.2): Done if `completedAt`, In progress if only `startedAt`, else Open. Phase 2 adds the fields
@@ -170,14 +170,13 @@ export const LIMITS = {
 
 /**
  * What a row's `fields` column holds: each field's value and **the `seq` that last wrote it** (§23.2), which is how two devices' changes to
- * different fields both stand and the later of two to one field wins (§8.4). `{ o }` is a value the server sealed under the operator key (§9.5); a device is
- * never sent one (`pull` opens it).
+ * different fields both stand and the later of two to one field wins (§8.4).
  */
 export type StoredField = FieldValue & { readonly s: number };
 export type StoredFields = Readonly<Record<string, StoredField>>;
-/** A column as the server stores it: a field may also be `{ o }`, sealed under the operator key (§9.5). Only the server's own code sees this form. */
-export type RowField = StoredField | ({ readonly o: string } & { readonly s: number });
-export type RowFields = Readonly<Record<string, RowField>>;
+/** A column as the server stores it: the same fields a device is sent. */
+export type RowField = StoredField;
+export type RowFields = StoredFields;
 
 /** The text of a `fields` column. Plain and ciphertext alike, and in the same form on all three databases (§23.2). */
 export function encodeFields(fields: RowFields): string {

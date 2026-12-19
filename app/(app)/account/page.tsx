@@ -19,9 +19,6 @@ export default async function AccountPage({
     <AccountPanel
       query={{
         section: one(query.section),
-        linked: one(query.linked),
-        unlinked: one(query.unlinked),
-        error: one(query.error),
       }}
     />
   );

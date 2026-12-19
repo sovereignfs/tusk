@@ -1,3 +1,6 @@
+import type { Details } from './describe';
+import type { KeyScope, NewKey } from './keys';
+
 /**
  * What a device may ask of a workspace, and what it is told (DESIGN.md §7.3): **operations**, sent to `POST /api/ops` one at a time. Each is a closed
  * kind with arguments of its own, validated by `validate.ts` in the browser before it is sent and on the server before it is applied. Nothing here
@@ -61,11 +64,23 @@ export const OPS = [
   'card.clone',
   'board.publish',
   'board.unpublish',
+  'key.keep',
+  'key.grant',
+  'key.link',
+  'key.unlink',
+  'key.rotate',
+  'card.reseal',
 ] as const;
 export type OpName = (typeof OPS)[number];
 
 export type Op =
-  | { readonly op: 'workspace.create'; readonly id: string; readonly name: string }
+  /** `key`: the creator's record of the workspace's first key (RFC 0001 §3.3), for a workspace sealed in the browser; absent for one that is not. */
+  | {
+      readonly op: 'workspace.create';
+      readonly id: string;
+      readonly name: string;
+      readonly key?: NewKey;
+    }
   | { readonly op: 'workspace.rename'; readonly id: string; readonly name: string }
   /** `name` is the workspace's name as it is, typed by the person: deleting a shared space is not done by accident (DESIGN.md §13.1). */
   | { readonly op: 'workspace.delete'; readonly id: string; readonly name: string }
@@ -87,6 +102,11 @@ export type Op =
       readonly workspaceId: string;
       readonly name: string;
       readonly color: string;
+      /** The creator's record of the board's first key, as for a workspace. */
+      readonly key?: NewKey;
+      /** The board's first list, its id and name chosen in the browser, so that a sealed board's is sealed; `Backlog`, made here, when absent. */
+      readonly backlogId?: string;
+      readonly backlogName?: string;
     }
   /** `position` is chosen by the device between the neighbours it sees (DESIGN.md §10.4): a new list goes at the end. */
   | {
@@ -216,13 +236,101 @@ export type Op =
       readonly boardId: string;
       readonly listId: string;
       readonly position: string;
+      /**
+       * The labels it has there, chosen in the browser (task 20.4): a sealed label's name is not one the server can compare, so a move to or from a sealed
+       * board names them, made there first if it had to (`label.create`). Absent between two boards that are not sealed: matched by name and colour here.
+       */
+      readonly labelIds?: readonly string[];
     }
   /** A copy below it in its list, as a card of its own under `newId`: title, description, due date, checklist unticked, labels and assignees; not comments. */
   | { readonly op: 'card.clone'; readonly id: string; readonly newId: string }
-  /** Gives the board an address anyone can open, read-only (DESIGN.md §14.6). Already published: the address it has. */
-  | { readonly op: 'board.publish'; readonly id: string }
+  /**
+   * Gives the board an address anyone can open, read-only (DESIGN.md §14.6). Already published: the address it has. **A sealed board's** carries its keyring
+   * wrapped under the link's secret (`keyring`) and the secret sealed under the board's key (`secret`), both made in the browser (RFC 0001 §5, task 20.5):
+   * the secret goes after `#` in the address, which no browser sends to a server. A board that is not sealed carries neither.
+   */
+  | {
+      readonly op: 'board.publish';
+      readonly id: string;
+      readonly secret?: string;
+      readonly keyring?: string;
+    }
   /** Takes the address away for good: publishing again makes a different one. */
-  | { readonly op: 'board.unpublish'; readonly id: string };
+  | { readonly op: 'board.unpublish'; readonly id: string }
+  /**
+   * **Keys handed on** (RFC 0001 §3.4, task 20.4 slice (c)). `key.keep` is the caller's own record of a container's keyring, wrapped under their app key:
+   * kept once they have opened what they were given, which goes with it. `key.grant` is the keyring sealed to someone else through core (suite mode), and
+   * `key.link` wrapped under a link's secret for them (standalone), by a holder of it, for someone who can read the container; `key.unlink` withdraws a link.
+   * Every record is opaque to the server. `epoch` is the latest the keyring holds.
+   */
+  | {
+      readonly op: 'key.keep';
+      readonly scope: KeyScope;
+      readonly scopeId: string;
+      readonly epoch: number;
+      readonly record: string;
+    }
+  | {
+      readonly op: 'key.grant';
+      readonly scope: KeyScope;
+      readonly scopeId: string;
+      readonly accountId: string;
+      readonly epoch: number;
+      readonly record: string;
+    }
+  | {
+      readonly op: 'key.link';
+      readonly scope: KeyScope;
+      readonly scopeId: string;
+      readonly accountId: string;
+      /** The link's token, made in the browser beside its secret: kept only as its hash. */
+      readonly token: string;
+      readonly epoch: number;
+      readonly record: string;
+    }
+  | {
+      readonly op: 'key.unlink';
+      readonly scope: KeyScope;
+      readonly scopeId: string;
+      readonly accountId: string;
+    }
+  | {
+      /** A new epoch (task 20.4 slice (d)): `epoch` the next, `record` the holder's keyring with it, which takes the key from those who stopped reading. */
+      readonly op: 'key.rotate';
+      readonly scope: KeyScope;
+      readonly scopeId: string;
+      readonly epoch: number;
+      readonly record: string;
+      /** A published board's keyring with the new epoch, wrapped under the link's secret (task 20.5): required for a board that is published. */
+      readonly publication?: string;
+    }
+  | {
+      /**
+       * A carried card's content sealed anew for where it is (task 20.4): its title and description, checklist items and comments that are still sealed for
+       * another board or row after a move or a copy, or plain on a sealed board. Only those are taken, so nothing in place is changed by it.
+       */
+      readonly op: 'card.reseal';
+      readonly id: string;
+      readonly rows: readonly ResealRow[];
+    };
+
+/** A value of a carried card, sealed for where it is now (`card.reseal`), or plain when its board is not sealed. */
+export interface ResealRow {
+  readonly table: 'card' | 'checklist_item' | 'comment';
+  readonly id: string;
+  readonly column: 'title' | 'description' | 'body';
+  readonly value: string;
+}
+
+/** The rows a page of `card.reseal` takes, and what one read of a carried card gives. */
+export const RESEAL_PAGE = 40;
+
+/** What of a carried card is not in place yet (`GET /api/cards/<id>/carried`): its board's epoch (null when not sealed) and each value as it is stored. */
+export interface Carried {
+  readonly boardId: string;
+  readonly epoch: number | null;
+  readonly rows: readonly ResealRow[];
+}
 
 export type Visibility = 'public' | 'private';
 
@@ -436,6 +544,8 @@ export interface BoardView {
   readonly cards: readonly CardTile[];
   /** What the one asking may do here: only a member changes the board, and an archived one is read-only (§7.2). */
   readonly can: { readonly edit: boolean; readonly admin: boolean; readonly join: boolean };
+  /** For an editor: cards moved or copied here whose content is still sealed for where it was, which their browser seals anew (task 20.4). */
+  readonly carried?: readonly string[];
 }
 
 export interface OpRows {
@@ -444,7 +554,11 @@ export interface OpRows {
   readonly list?: ListRow;
   readonly card?: CardTile;
   /** The board's address, as it now is. */
-  readonly publication?: { readonly boardId: string; readonly token: string };
+  readonly publication?: {
+    readonly boardId: string;
+    readonly token: string;
+    readonly secret: string | null;
+  };
   /** The board that is no longer published. */
   readonly unpublished?: string;
   /** A comment that is gone. */
@@ -623,6 +737,12 @@ export interface ActivityRow {
   readonly kind: ActivityKind;
   readonly actorName: string;
   readonly text: string;
+  /**
+   * What the row kept, when any of it is sealed (task 20.4): the server cannot say it in words, so the browser opens it and describes it (`describe.ts`), and
+   * `text` is shown only for a row with nothing sealed. `personName` is who it names, if anyone.
+   */
+  readonly details?: Details;
+  readonly personName?: string;
   readonly boardId: string;
   readonly boardName?: string;
   readonly cardId: string | null;
@@ -644,6 +764,14 @@ export interface MoveTargets {
     readonly name: string;
     readonly lists: readonly { readonly id: string; readonly name: string }[];
     readonly members: readonly string[];
+    /** Whether it is sealed: a card moved there is sealed anew for it, and its labels are chosen in the browser (task 20.4). */
+    readonly sealed: boolean;
+    /** Its labels, so that a card moved there to or from a sealed board keeps the ones it has by name and colour. */
+    readonly labels: readonly {
+      readonly id: string;
+      readonly name: string;
+      readonly color: string;
+    }[];
   }[];
 }
 
@@ -652,7 +780,12 @@ export interface Publication {
   readonly boardId: string;
   readonly boardName: string;
   readonly token: string;
+  /** A sealed board's link secret, sealed under its key: the address is `/p/<token>#<secret opened>`. `null` for a board that is not sealed. */
+  readonly secret: string | null;
 }
 
 /** The token of a published board: 32 random bytes in base64url is 43 characters. */
 export const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
+/** The name of a board's first list (DESIGN.md §14.1): given by the server to a board that is not sealed, and sealed in the browser for one that is. */
+export const BACKLOG = 'Backlog';

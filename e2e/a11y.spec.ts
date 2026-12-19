@@ -86,8 +86,10 @@ async function seed(page: Page) {
   const share = page.getByRole('dialog', { name: 'Share board' });
   await share.getByRole('button', { name: 'Publish board' }).click();
   const address = share.getByLabel('Public address');
-  await expect(address).toHaveValue(/\/p\/[A-Za-z0-9_-]{43}$/);
-  made.published = new URL(await address.inputValue()).pathname;
+  // A sealed board's address carries its key after `#` (RFC 0001 §5); the page is checked opened with it.
+  await expect(address).toHaveValue(/\/p\/[A-Za-z0-9_-]{43}#[A-Za-z0-9_-]{43}$/);
+  const published = new URL(await address.inputValue());
+  made.published = `${published.pathname}${published.hash}`;
 }
 
 const SURFACES: Surface[] = [

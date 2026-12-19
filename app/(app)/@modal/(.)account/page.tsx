@@ -16,9 +16,6 @@ export default async function AccountModal({
       <AccountPanel
         query={{
           section: one(query.section),
-          linked: one(query.linked),
-          unlinked: one(query.unlinked),
-          error: one(query.error),
         }}
       />
     </AccountDialog>

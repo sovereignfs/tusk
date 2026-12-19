@@ -70,7 +70,10 @@ describe('the mail settings', () => {
   });
 
   it('are read through the whole configuration, the password from a file too', () => {
+    // Standalone mode with no core needs its address and secret before anything else is read.
+    const signIn = { TUSK_URL: 'http://localhost:3000', TUSK_AUTH_SECRET: 'x'.repeat(40) };
     const base = {
+      ...signIn,
       TUSK_SMTP_HOST: 'smtp.example.com',
       TUSK_SMTP_FROM: 'tusk@example.com',
       TUSK_SMTP_USER: 'u',
@@ -82,8 +85,8 @@ describe('the mail settings', () => {
       ok: true,
       config: { mail: { host: 'smtp.example.com', password: 'from a file' } },
     });
-    expect(loadConfig({}, () => '')).toMatchObject({ ok: true, config: { mail: undefined } });
-    const bad = loadConfig({ TUSK_SMTP_HOST: 'smtp.example.com' });
+    expect(loadConfig(signIn, () => '')).toMatchObject({ ok: true, config: { mail: undefined } });
+    const bad = loadConfig({ ...signIn, TUSK_SMTP_HOST: 'smtp.example.com' });
     expect(bad.ok).toBe(false);
   });
 });

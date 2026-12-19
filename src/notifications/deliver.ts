@@ -1,6 +1,7 @@
 import type { Database } from '../db/client';
 import { readSettings } from '../settings/account-settings';
-import { openText } from '../workspaces/content';
+import { isSealedContent } from '../cipher/sealed-form';
+
 import { type NoticeKind } from '../workspaces/format';
 import { claimUnsent } from '../workspaces/notices';
 import { type Channel, type Log, fanOut } from './channels';
@@ -17,15 +18,17 @@ const WINDOW_MS = 24 * 60 * 60 * 1000;
 /** What an Inbox notice says as a line of its own, outside the Inbox. The subject is what it is about, as it was then (§16). */
 export function noticeText(kind: NoticeKind, subject: string): string {
   const quoted = `“${subject.length > 100 ? `${subject.slice(0, 99)}…` : subject}”`;
+  // No subject: a notice about something sealed, which the server cannot name (task 20.4), says what happened and not to what.
+  const none = subject === '';
   switch (kind) {
     case 'assigned':
-      return `You were assigned ${quoted}`;
+      return none ? 'You were assigned a card' : `You were assigned ${quoted}`;
     case 'comment':
-      return `New comment on ${quoted}`;
+      return none ? 'New comment on a card' : `New comment on ${quoted}`;
     case 'added_to_workspace':
-      return `You were added to the workspace ${quoted}`;
+      return none ? 'You were added to a workspace' : `You were added to the workspace ${quoted}`;
     case 'added_to_board':
-      return `You were added to the board ${quoted}`;
+      return none ? 'You were added to a board' : `You were added to the board ${quoted}`;
     case 'backup_stopped':
       return 'Your automatic backups stopped';
     case 'brief':
@@ -34,7 +37,7 @@ export function noticeText(kind: NoticeKind, subject: string): string {
       // A Desk the server cannot read has no title to give (task 14.6).
       return subject === '' ? 'You have cards due' : `Due now: ${quoted}`;
     case 'workspace_passed':
-      return `The workspace ${quoted} was passed to you`;
+      return none ? 'A workspace was passed to you' : `The workspace ${quoted} was passed to you`;
   }
 }
 
@@ -79,7 +82,9 @@ export async function deliverNotices(
     )
       continue;
     fannedOut += 1;
-    const subject = subjectOf(openText('notice', row.id, 'details', row.details));
+    const kept = subjectOf(row.details);
+    // A sealed subject is the browser's to read: it never leaves by push, email or core's bell (RFC 0001 §5).
+    const subject = isSealedContent(kept) ? '' : kept;
     await fanOut(
       channels,
       {
@@ -87,7 +92,7 @@ export async function deliverNotices(
         kind: row.kind,
         title: noticeText(row.kind as NoticeKind, subject),
         // A reminder with no subject is the one made for a Desk that cannot be read (task 14.6): a device is woken to say what is due.
-        ...(row.kind === 'reminder' && subject === ''
+        ...(row.kind === 'reminder' && kept === ''
           ? { wake: true, path: '/desk' }
           : { path: '/inbox' }),
         key: row.id,

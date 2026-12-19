@@ -11,7 +11,6 @@ import { importBoard, importWorkspaces } from './import';
 import { tablesOf } from './tables';
 import { type World, countAll, seedBoardContents, seedWorld } from './testing/roles';
 import { WORKSPACE_LIMITS } from './format';
-import { openText, sealText } from './content';
 
 /**
  * Importing a board and a workspace (DESIGN.md §20.2), on whichever database the leg runs, in the world of six roles: created and never merged, every id
@@ -41,7 +40,7 @@ beforeAll(async () => {
   await dbRun(
     database,
     sql`INSERT INTO ${t.card} (id, board_id, list_id, title, position, archived_at, created_by, created_at, updated_at)
-        VALUES (${putAway}, ${world.boards.publicBoard}, ${world.lists.publicBoard}, ${sealText('card', putAway, 'title', 'Put away')}, 'a8', 5, ${world.accounts.boardOwner}, 1, 1)`,
+        VALUES (${putAway}, ${world.boards.publicBoard}, ${world.lists.publicBoard}, ${'Put away'}, 'a8', 5, ${world.accounts.boardOwner}, 1, 1)`,
   );
 });
 afterAll(async () => close());
@@ -145,7 +144,7 @@ describe(`importing a board (${leg})`, () => {
         sql`SELECT id, name FROM ${tablesOf(database).board} WHERE id <> ${source.id} ORDER BY created_at DESC, id`,
       )
     )
-      .filter((r) => openText('board', r.id, 'name', r.name) === source.name)
+      .filter((r) => r.name === source.name)
       .slice(0, 1)
       .map((r) => r.id);
     const copy = await exportBoard(database, directory, world.accounts.boardMember, ids[0] ?? '');
@@ -226,7 +225,7 @@ describe(`importing a board (${leg})`, () => {
         database,
         sql`SELECT id, name, visibility FROM ${t.board} WHERE id <> ${source.id} ORDER BY created_at DESC, id`,
       )
-    ).find((each) => openText('board', each.id, 'name', each.name) === source.name);
+    ).find((each) => each.name === source.name);
     expect(row?.visibility).toBe('private');
     const members = await dbAll<{ accountId: string; role: string }>(
       database,
@@ -279,7 +278,7 @@ describe(`importing a workspace (${leg})`, () => {
     const t = tablesOf(database);
     const created = (
       await dbAll<{ id: string; name: string }>(database, sql`SELECT id, name FROM ${t.workspace}`)
-    ).find((row) => openText('workspace', row.id, 'name', row.name) === 'Imported');
+    ).find((row) => row.name === 'Imported');
     const people = await dbAll<{ accountId: string; role: string }>(
       database,
       sql`SELECT account_id AS "accountId", role FROM ${t.workspaceMember} WHERE workspace_id = ${created?.id ?? ''}`,
@@ -297,7 +296,7 @@ describe(`importing a workspace (${leg})`, () => {
       const filler = crypto.randomUUID();
       await dbRun(
         database,
-        sql`INSERT INTO ${t.workspace} (id, name, created_by, created_at, updated_at) VALUES (${filler}, ${sealText('workspace', filler, 'name', 'filler')}, ${person}, 1, 1)`,
+        sql`INSERT INTO ${t.workspace} (id, name, created_by, created_at, updated_at) VALUES (${filler}, ${'filler'}, ${person}, 1, 1)`,
       );
     }
     const before = await countAll(database);

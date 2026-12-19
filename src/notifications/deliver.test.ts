@@ -1,4 +1,9 @@
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { dbAll } from '../db/exec';
+
+import { tablesOf } from '../workspaces/tables';
+import { sealedFor } from '../workspaces/testing/sealed';
 import type { Database } from '../db/client';
 import { testTarget } from '../db/test-support';
 import { saveSettings } from '../settings/account-settings';
@@ -61,7 +66,8 @@ describe(`sending notices outside the app (${leg})`, () => {
       kind: 'added_to_workspace',
       path: '/inbox',
     });
-    expect(seen[0]?.title).toMatch(/^You were added to the workspace /);
+    // The fixture's notice names no workspace, so the line says what happened and not to what.
+    expect(seen[0]?.title).toBe('You were added to a workspace');
     expect(seen[0]?.key).toMatch(/^[0-9a-f-]{36}$/);
     // And never again.
     expect(await deliverNotices(database, [recorder], NOW + 9000)).toMatchObject({ claimed: 0 });
@@ -82,6 +88,37 @@ describe(`sending notices outside the app (${leg})`, () => {
   });
 });
 
+describe(`a notice about something sealed (${leg})`, () => {
+  it('names nothing outside the app: the subject is the browser’s to open', async () => {
+    const sealed = await seedWorld(database);
+    await seedBoardContents(database, sealed);
+    await saveSettings(
+      database,
+      sealed.accounts.member,
+      { sentKinds: ['added_to_workspace'] },
+      NOW,
+    );
+    // The workspace's name, as a sealed workspace keeps it in what the notice says (task 20.4).
+    const { notice } = tablesOf(database);
+    const rows = await dbAll<{ id: string }>(
+      database,
+      sql`SELECT id FROM ${notice} WHERE account_id = ${sealed.accounts.member}`,
+    );
+    const name = sealedFor('workspace', sealed.workspace, 'workspace', sealed.workspace, 'name');
+    for (const row of rows)
+      await dbAll(
+        database,
+        sql`UPDATE ${notice} SET details = ${JSON.stringify({ title: name })}
+            WHERE id = ${row.id} RETURNING id`,
+      );
+    seen.length = 0;
+    await deliverNotices(database, [recorder], NOW + 1000);
+    const mine = seen.filter((each) => each.accountId === sealed.accounts.member);
+    expect(mine.map((each) => each.title)).toContain('You were added to a workspace');
+    for (const each of mine) expect(JSON.stringify(each)).not.toContain('b1.');
+  });
+});
+
 describe('the line a notice is outside the app', () => {
   it('says each kind, and shortens a long subject', () => {
     expect(noticeText('assigned', 'Pay the rent')).toBe('You were assigned “Pay the rent”');
@@ -91,5 +128,11 @@ describe('the line a notice is outside the app', () => {
     expect(noticeText('workspace_passed', 'Acme')).toBe('The workspace “Acme” was passed to you');
     expect(noticeText('backup_stopped', 'token_rejected')).toBe('Your automatic backups stopped');
     expect(noticeText('comment', 'x'.repeat(300)).length).toBeLessThan(140);
+    // With no subject, what happened and not to what.
+    expect(noticeText('assigned', '')).toBe('You were assigned a card');
+    expect(noticeText('comment', '')).toBe('New comment on a card');
+    expect(noticeText('added_to_workspace', '')).toBe('You were added to a workspace');
+    expect(noticeText('added_to_board', '')).toBe('You were added to a board');
+    expect(noticeText('workspace_passed', '')).toBe('A workspace was passed to you');
   });
 });

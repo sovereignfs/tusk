@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { createIdentity } from '../cipher/identity';
+import { type TestKeys, testKeys } from '../cipher/test-keys';
 import type { Database } from '../db/client';
 import { dbAll } from '../db/exec';
 import { testTarget } from '../db/test-support';
@@ -38,18 +38,64 @@ afterAll(async () => {
 afterEach(async () => devices.dispose());
 
 const refuse = { plain: 'refuse' as const };
-async function device(owner: string, key?: { identity: string; recipient: string }) {
+async function device(owner: string, key?: TestKeys) {
   const d = await devices.device(owner, refuse);
-  if (key) d.client.setCipher(new DeskCipher(key.identity, key.recipient));
+  if (key) d.client.setCipher(new DeskCipher(key.deskKey));
   return d;
 }
 const titleOf = (row: { fields: Record<string, unknown> } | undefined) =>
   (row?.fields.title as { v?: unknown } | undefined)?.v;
 
 describe(`a Desk sealed to a key of its own (${leg})`, () => {
+  it('writes and sends commits in the order they were made, however long each takes to seal', async () => {
+    const owner = account();
+    const key = await testKeys(owner);
+    const a = await device(owner, key);
+    const home = list({ title: 'Home' });
+    const dentist = card(home.id, {
+      fields: {
+        title: { v: 'Dentist' },
+        dueDate: { v: '2026-12-24' },
+        dueTime: { v: '09:30' },
+        dueEnd: { v: '10:00' },
+      },
+    });
+    await a.client.commit(mutation(home, dentist));
+    // A person clears a field and then sets it at once (a screen does not wait for a commit), and the first takes longer to seal than the second.
+    const cipher = cipherOf(a.client.db) as DeskCipher;
+    const seal = cipher.seal.bind(cipher);
+    let slow = true;
+    cipher.seal = async (...args) => {
+      if (slow) {
+        slow = false;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return seal(...args);
+    };
+    const cleared = a.client.commit(
+      mutation({ table: 'desk_card', id: dentist.id, fields: { dueEnd: { v: null } } }),
+    );
+    const set = a.client.commit(
+      mutation({
+        table: 'desk_card',
+        id: dentist.id,
+        fields: { dueDate: { v: '2026-12-24' }, dueTime: { v: '09:30' }, dueEnd: { v: '10:45' } },
+      }),
+    );
+    await Promise.all([cleared, set]);
+    await a.client.sync();
+
+    const fresh = await device(owner, key);
+    await settleAll([fresh]);
+    for (const d of [a, fresh]) {
+      const row = await d.client.read((db) => getRow(db, 'desk_card', dentist.id));
+      expect(row?.fields.dueEnd).toMatchObject({ v: '10:45' });
+    }
+  });
+
   it('leaves nothing of what was written on the server, in any table, after a whole journey', async () => {
     const owner = account();
-    const key = await createIdentity();
+    const key = await testKeys(owner);
     const a = await device(owner, key);
 
     const [home, work] = [list({ title: 'Hidden list Home' }), list({ title: 'Hidden list Work' })];
@@ -139,7 +185,7 @@ describe(`a Desk sealed to a key of its own (${leg})`, () => {
 
   it('is read in full by another device with the same key, including what was moved, and by none without it', async () => {
     const owner = account();
-    const key = await createIdentity();
+    const key = await testKeys(owner);
     const a = await device(owner, key);
     const [one, two] = [list({ title: 'First' }), list({ title: 'Second' })];
     const moved = card(one.id, {
@@ -169,7 +215,7 @@ describe(`a Desk sealed to a key of its own (${leg})`, () => {
     expect(await b.client.read(openCounts)).toEqual(new Map([[two.id, 1]]));
 
     // Another person's key reads none of it, and says nothing of what it is; no key shows the ciphertext as it is.
-    const other = await device(owner, await createIdentity());
+    const other = await device(owner, await testKeys(owner));
     await settleAll([a, other]);
     expect((await other.client.read(listsOf)).map(titleOf)).toEqual([undefined, undefined]);
     expect(cipherOf(other.client.db)?.unreadable.size).toBeGreaterThan(0);
@@ -181,7 +227,7 @@ describe(`a Desk sealed to a key of its own (${leg})`, () => {
 
   it('seals a moved card, its checklist and its series under the new list’s key: nothing is left under the old one', async () => {
     const owner = account();
-    const key = await createIdentity();
+    const key = await testKeys(owner);
     const a = await device(owner, key);
     const [one, two] = [list({ title: 'One' }), list({ title: 'Two' })];
     const moved = card(one.id, { fields: { title: { v: 'Moving' }, description: { v: 'words' } } });
@@ -206,7 +252,7 @@ describe(`a Desk sealed to a key of its own (${leg})`, () => {
 
   it('refuses a change to a list that has no key, and sends and writes nothing', async () => {
     const owner = account();
-    const key = await createIdentity();
+    const key = await testKeys(owner);
     const plain = await device(owner);
     const bare = list({ title: 'Made before there was a key' });
     await plain.client.commit(mutation(bare));
@@ -238,7 +284,7 @@ describe(`a Desk sealed to a key of its own (${leg})`, () => {
 
   it('does not read a value that was moved to another field on the server: the binding', async () => {
     const owner = account();
-    const key = await createIdentity();
+    const key = await testKeys(owner);
     const a = await device(owner, key);
     const home = list({ title: 'Home' });
     const c = card(home.id, {
@@ -273,7 +319,7 @@ describe(`a Desk sealed to a key of its own (${leg})`, () => {
 
   it('reads a card that one device moved while another edited it, and seals it again under its list’s key so that it does not stay under another’s', async () => {
     const owner = account();
-    const key = await createIdentity();
+    const key = await testKeys(owner);
     const a = await device(owner, key);
     const b = await device(owner, key);
     const [one, two] = [list({ title: 'One' }), list({ title: 'Two' })];
@@ -312,7 +358,7 @@ describe(`a Desk sealed to a key of its own (${leg})`, () => {
 
   it('opens 10,000 cards in a reasonable time, and again at once from memory', async () => {
     const owner = account();
-    const key = await createIdentity();
+    const key = await testKeys(owner);
     const a = await device(owner, key);
     const home = list({ title: 'Big' });
     await a.client.commit(mutation(home));
@@ -324,7 +370,7 @@ describe(`a Desk sealed to a key of its own (${leg})`, () => {
     );
     for (let i = 0; i < cards.length; i += 400)
       await a.client.commit(mutation(...cards.slice(i, i + 400)));
-    const cold = new DeskCipher(key.identity, key.recipient);
+    const cold = new DeskCipher(key.deskKey);
     const db = a.client.db;
     const started = performance.now();
     const rows = await cold.openRows(db, (await db.getAll('desk_card')) as never);

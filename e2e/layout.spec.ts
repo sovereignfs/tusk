@@ -1,4 +1,5 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { sendAsDevice } from './desk';
 import { EMAIL, PASSWORD, ensureAccount, trySignIn } from './helpers';
 
 /**
@@ -13,40 +14,33 @@ async function signedIn(page: Page) {
   await page.goto('/desk');
 }
 
-/** Makes a list and a task on the server as a device would, so that this one finds them on its first load. */
-async function seed(request: APIRequestContext, origin: string) {
+/** Makes a list and a task on the server as another device of this person would, so that this one finds them on its first load. */
+async function seed(page: Page) {
   // Every test and both browsers share one account, so each makes a list of its own name.
   const name = `Groceries ${crypto.randomUUID().slice(0, 8)}`;
   const list = crypto.randomUUID();
   const task = crypto.randomUUID();
-  const reply = await request.post('/api/sync', {
-    headers: { origin },
-    data: {
-      protocol: 2,
-      cursor: 0,
-      mutations: [
+  const answer = await sendAsDevice(page, [
+    {
+      mutationId: crypto.randomUUID(),
+      changes: [
         {
-          mutationId: crypto.randomUUID(),
-          changes: [
-            {
-              table: 'desk_list',
-              id: list,
-              position: 'a0',
-              fields: { title: { v: name }, color: { v: '#16a34a' } },
-            },
-            {
-              table: 'desk_card',
-              id: task,
-              listId: list,
-              position: 'a0',
-              fields: { title: { v: 'Buy oat milk' } },
-            },
-          ],
+          table: 'desk_list',
+          id: list,
+          position: 'a0',
+          fields: { title: { v: name }, color: { v: '#16a34a' } },
+        },
+        {
+          table: 'desk_card',
+          id: task,
+          listId: list,
+          position: 'a0',
+          fields: { title: { v: 'Buy oat milk' } },
         },
       ],
     },
-  });
-  expect(reply.status()).toBe(200);
+  ]);
+  expect(answer.results.map((each) => each.status)).toEqual(['applied']);
   return { list, task, name };
 }
 
@@ -78,12 +72,10 @@ test('two columns at first: a sidebar of 280px and the content, with no right co
 
 test('a list made on another device is in the sidebar after the first load, with its colour and its count', async ({
   page,
-  baseURL,
 }) => {
   await signedIn(page);
-  const origin = new URL(baseURL ?? 'http://localhost').origin;
-  const { list, name } = await seed(page.request, origin);
-  // `page.request` is the page’s own session, so this is the same person on another device; reloading is a device that starts and pulls.
+  const { list, name } = await seed(page);
+  // Sent with the page's own session and keys, so this is the same person on another device; reloading is a device that starts and pulls.
   await page.reload();
 
   const row = page.getByRole('link', { name });
@@ -94,11 +86,9 @@ test('a list made on another device is in the sidebar after the first load, with
 
 test('the right column is there only while a task is open, is 360px, shows the task, and closing it replaces the address', async ({
   page,
-  baseURL,
 }) => {
   await signedIn(page);
-  const origin = new URL(baseURL ?? 'http://localhost').origin;
-  const { task, name } = await seed(page.request, origin);
+  const { task, name } = await seed(page);
   await page.reload();
   await expect(page.getByRole('link', { name })).toBeVisible();
 

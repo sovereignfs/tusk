@@ -2,10 +2,11 @@
 
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { messageFor } from '../auth/messages';
-import { authClient } from '../auth/client';
+import { changePassword } from '@sovereignfs/auth/client';
+import { authClient, deriveForSignIn } from '../auth/client';
+import { useAppKey } from '../appkey/keys';
 import { Alert, Button, FormField, Input } from '@sovereignfs/ui';
 import { PasskeysPanel } from './PasskeysPanel';
-import { SovereignPanel } from './SovereignPanel';
 import { TwoFactorPanel } from './TwoFactorPanel';
 import styles from './Account.module.css';
 
@@ -39,30 +40,29 @@ export function deviceName(userAgent: string | null | undefined): string {
 }
 
 /**
- * Settings, Security (DESIGN.md §19): the password, which asks for the old one and ends every other session, and the devices this account is signed in
- * on, each of which can be signed out from here. Both need a connection, and say so when there is none.
+ * Settings, Security (DESIGN.md §19). In standalone mode: the password, which asks for the old one and ends every other session, the authenticator app
+ * and passkeys. In suite mode a person signs in through Sovereign, which has all of those (RFC 0001 §1). Either way, the devices this account is signed in
+ * on, each of which can be signed out from here. They need a connection, and say so when there is none.
  */
 export function SecuritySection({
   passwordMinLength,
+  suite,
   hasPassword,
-  sovereign,
   email,
-  result,
 }: {
   passwordMinLength: number;
-  /** The account has a password. One that came in through Sovereign alone has none, and so no password, authenticator app or passkeys to manage. */
+  /** Suite mode: everyone signs in through core, whatever the account had before. */
+  suite: boolean;
+  /** The account has a password, and so an authenticator app and passkeys to manage. */
   hasPassword: boolean;
-  /** Sovereign sign-in is set up on this instance: whether this account has it linked (its row's id), or null. Absent where it is not set up. */
-  sovereign: { linkedAccountId: string | null } | undefined;
   email: string;
-  result: { linked: boolean; unlinked: boolean; error: string | null };
 }) {
   return (
     <>
-      {hasPassword ? (
+      {!suite && hasPassword ? (
         <>
-          <PasswordForm minLength={passwordMinLength} />
-          <TwoFactor />
+          <PasswordForm minLength={passwordMinLength} email={email} />
+          <TwoFactor email={email} />
           <PasskeysPanel />
         </>
       ) : (
@@ -74,31 +74,37 @@ export function SecuritySection({
           </p>
         </div>
       )}
-      {sovereign ? (
-        <SovereignPanel
-          linkedAccountId={sovereign.linkedAccountId}
-          canUnlink={hasPassword}
-          email={email}
-          result={result}
-        />
-      ) : null}
       <Devices />
     </>
   );
 }
 
 /** The authenticator panel, once it is known whether it is on: that is the account's own, read from the session. */
-function TwoFactor() {
+function TwoFactor({ email }: { email: string }) {
   const { data, isPending } = authClient.useSession();
   if (isPending || !data) return null;
+  const on = Boolean((data.user as { twoFactorEnabled?: boolean }).twoFactorEnabled);
+  // The second step is turned on only for an address shown to be the person's (auth.md §4): a verification link could otherwise open a
+  // session without it. Without mail there is no link, so the page says so rather than offering what the server refuses.
+  if (!on && !data.user.emailVerified)
+    return (
+      <div className={styles.group}>
+        <h2>Authenticator app</h2>
+        <p className={styles.hint}>
+          Turning one on needs a confirmed email address, and this one has not been confirmed. Ask
+          whoever runs this instance to set up email.
+        </p>
+      </div>
+    );
   return (
     <TwoFactorPanel
       enabled={Boolean((data.user as { twoFactorEnabled?: boolean }).twoFactorEnabled)}
+      email={email}
     />
   );
 }
 
-function PasswordForm({ minLength }: { minLength: number }) {
+function PasswordForm({ minLength, email }: { minLength: number; email: string }) {
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [again, setAgain] = useState('');
@@ -107,6 +113,9 @@ function PasswordForm({ minLength }: { minLength: number }) {
   const [saved, setSaved] = useState(false);
   const short = next !== '' && next.length < minLength;
   const differs = again !== '' && again !== next;
+  // The keys are wrapped for the new password beside the old before the change, and the old wrap goes after it (RFC 0001 §3.1, auth.md §7.2), so
+  // they never stop opening with whichever password the account has.
+  const { vault } = useAppKey();
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -115,13 +124,22 @@ function PasswordForm({ minLength }: { minLength: number }) {
     setError(null);
     setSaved(false);
     try {
-      const { error: failure } = await authClient.changePassword({
-        currentPassword: current,
-        newPassword: next,
-        revokeOtherSessions: true,
-      });
-      if (failure) {
-        setError(messageFor(failure));
+      // Both as sign-in values made with the account's address, never as passwords (auth.md §4, rule 1); every other session ends.
+      const result = await changePassword(
+        authClient,
+        deriveForSignIn,
+        { current, next, address: email },
+        vault
+          ? {
+              before: (was, will) => vault.prepareChange(was, will),
+              after: async (prepared, changed) => {
+                if (prepared) await vault.finishChange(prepared, changed);
+              },
+            }
+          : undefined,
+      );
+      if (!result.changed) {
+        setError(result.message);
         return;
       }
       setCurrent('');

@@ -3,10 +3,129 @@
 All notable changes to Tusk are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-Each release's section is also its GitHub release notes: the release workflow reads this file when a release is cut. Write the notes under
-`## [Unreleased]` as you go; a release turns them into the version's section.
+Each version's section is also its GitHub release notes. It is written in the change that sets the version, dated that day, and a promotion
+titled `Release vX.Y.Z` is refused without it (RELEASING.md).
 
 ## [Unreleased]
+
+## [0.7.0] - 2026-12-19
+
+**Before upgrading:** `TUSK_AUTH_LOCAL` takes only `true` or `false`, and `1` or `0` now stops Tusk at start: change it or remove it. An instance that
+signs in through Sovereign and also had its own accounts now signs in through Sovereign only, and those accounts can no longer sign in: have their
+people export what they keep in Tusk first (Settings, Data), and import it after signing in through Sovereign.
+
+**Signing in through Sovereign needs `TUSK_ENCRYPTION_KEY`** now, and Tusk stops at start without it: an instance that adds Tusk with `sv apply` has
+one already. Tusk also asks Sovereign for two more scopes, `keys` and `offline_access`, so run `sv apply` again to register them; people signed in
+before give Tusk a token at their next sign-in through Sovereign.
+
+**This version does not read data sealed the old ways, so bring it over by export and import.** Before upgrading, have everyone export what they keep
+in Tusk (Settings, Data, Export) from the version you run now, which opens its own data however it is sealed. Then start this version on an **empty
+database** and have each person import their file: it is encrypted in their browser as it comes in. This version stops at start-up while
+`TUSK_DB_ENCRYPTION` is set (remove it), and while the database still holds data sealed under that setting's key or a Desk sealed with an age key of
+someone's own, and says so; the database is left as it was. An import does not carry comments and activity (they stay in the file), published links or a
+backup connection (make them again), and an archived board comes back open.
+
+### Added
+
+- **A key of your own for Tusk** ([RFC 0001](docs/rfcs/0001-the-suites-sign-in-and-encryption.md)): on an instance that runs alone, your password
+  makes it the first time you sign in and opens it on every device after, and Tusk shows you a **recovery kit** once, the only way back if you forget
+  your password. Through Sovereign, Sovereign gives it to Tusk. Your Desk is sealed with it (below); the next releases move boards onto it.
+- **Keys handed on**, for workspaces and boards that are sealed (not yet switched on): someone added is let in as soon as anyone who holds the key
+  has Tusk open, whether Tusk runs alone or through Sovereign; nobody sends anybody a link. Through Sovereign, Tusk keeps the token Sovereign gives
+  each person, sealed, to ask Sovereign for the keys that needs.
+- **Cards moved or copied between encrypted boards** are re-encrypted for where they land, in the background, by the mover's Tusk or, if that is
+  interrupted, by the next editor who opens the board. A move to or from an encrypted board keeps the card's labels by name and colour, as before.
+- **When someone's keys change** (usually because they reset their account), Tusk shares nothing new with them until you trust the new keys: it
+  says so above the page, with **Trust the new keys** and **Not now**.
+- **Removing someone from a board or a workspace asks first**, and says that what they already saw stays with them and nothing added from then on
+  reaches them.
+- **A new key when someone stops reading** a sealed workspace or board (removed, left, a board made private): the next time anyone who still reads it
+  has Tusk open, it makes a new key and hands it only to those who still read. What they read before stays theirs.
+- **New workspaces and boards are end-to-end encrypted:** only the people on them can read them, and the server keeps what they say as ciphertext. What
+  an import makes is encrypted the same way. A workspace made plain before this version stays as it is until it is exported and imported.
+- **Exports and backups of sealed boards:** an export is opened in your browser before it is saved, so the file you keep is plain. A backup holds
+  sealed boards as they are stored, with your own records of their keys, and opens when you import it with your key, and not with anyone else's.
+  Exporting a board or a workspace now saves the file from the page rather than from a link.
+- **A sealed board can be published**: its address ends with its key after `#`, which your browser never sends to the server, and the page opens the
+  board in the visitor's browser. When the board's key moves on, its address goes on working.
+- A browser where your key is not open yet (signed in with a passkey, say) asks for your password to unlock it. Changing your password keeps it; after
+  a reset, the recovery kit unlocks it once.
+
+- **Your Desk is sealed for everyone**, in your browser, so that only you can read it, with nothing to turn on or save. A Desk you have already moves
+  by itself the first time you open Tusk after the upgrade, in the background, and you can go on using it. It still opens offline on a device you
+  have used. Boards are not sealed yet.
+
+### Changed
+
+- **Two ways to run, never both** ([RFC 0001](docs/rfcs/0001-the-suites-sign-in-and-encryption.md)): given a Sovereign core, Tusk signs everyone in
+  through it; without one, it has its own accounts. Signing in or signing up on an instance with a core goes straight to Sovereign, and making an
+  account there is Sovereign's sign-up. An instance set up with both says once at start-up which settings it ignores.
+- `TUSK_AUTH_LOCAL` is on by default when there is no core. An instance with no way to sign in stops at start, saying so.
+- A published board's page has a script, allowed by the page's nonce and nothing else. An address that leads nowhere is the not-found page, with
+  `noindex`, answered with a 200 rather than a 404.
+- On `@sovereignfs/auth` 0.8.0, `@sovereignfs/sdk` 2.13.0 and `@sovereignfs/ui` 0.111.2, with better-auth 1.7.30 and Next.js 16.5.
+
+### Removed
+
+- Linking a Sovereign account to an account of Tusk's own, in Settings, Security, and unlinking it.
+- The offer of an age key of your own, after sign-up and in Settings, Data: every Desk is sealed now. Forgetting the key on one device is signing out
+  of it. A Desk sealed with an age key is no longer read at all, and is brought over by export and import (above).
+- **Operator-key encryption** (`TUSK_DB_ENCRYPTION`) and its `encrypt-data` tool: everything is sealed in people's browsers instead, under keys the
+  server never has. `TUSK_ENCRYPTION_KEY` stays, for the credentials Tusk keeps.
+
+### Fixed
+
+- A sign-in through Sovereign whose ID token is signed by a key Sovereign does not publish is refused (the SDK now checks the signature).
+- Deleting your account removes the session's cookie from the browser too.
+- Someone who cannot see a sealed board is answered "not found" for anything they send about it, as for any other board, rather than being told it
+  is sealed.
+- A card opened at its own address shows its checklist once the board's keys arrive, instead of "Waiting for its key".
+- A Desk card's new title or description is no longer lost when you go back into the field straight after leaving it: the field
+  keeps what you typed until it is saved on the device.
+
+## [0.6.0] - 2026-11-23
+
+**Before upgrading:** take a backup. Every session open at the upgrade ends, and each person signs in once more. The move of the sign-in's tables
+happens by itself at the first start and cannot be undone: an older Tusk cannot read them after it. `TUSK_CORE_URL` is the instance's own address
+with no path (`https://sovereign.example.com`); one ending in `/api/auth` now stops Tusk at start, naming the variable. The core it is registered
+with must let it come back to `/sign-in` after signing out (the manifest's `postLogout`).
+
+### Changed
+
+- **Sign-in is the suite's `@sovereignfs/auth`**, not better-auth configured by hand: the same rules as Sovereign itself and every app, and its
+  tables. **The password never reaches the server any more**: the page sends a value it derives from it. A password stored by an earlier Tusk
+  moves across at its next sign-in, for 90 days after the upgrade; after that, it is reset by mail, or by a link the operator makes.
+- The sign-in, sign-up and new-password pages are the design system's forms. A password's length is checked on the page.
+- **Signing in through Sovereign** follows the person's Sovereign session: an hour after it was last checked, it is checked again on the next page,
+  and ends if they have signed out there. Signing out of it goes through Sovereign, which decides whether it signs them out there too. A notice from
+  Sovereign that one of its sessions ended ends only the sessions that came from it.
+- `TUSK_AUTH_SIGNUP` is for Tusk's own accounts: whoever Sovereign signs in gets an account, closed or not.
+- Linking a Sovereign account in Settings, Security asks for the password first; the Sovereign account may have another address, as long as no
+  other account here has it. Unlinking it asks for the password too, instead of a sign-in in the last ten minutes.
+- Signing in with an address not yet confirmed no longer sends another link by itself; the sign-in page offers **Send the link again**.
+- A sign-up refused because sign-up is closed is answered with 422, the package's answer, rather than 403.
+- A passkey signs in only when the device unlocks it with a PIN or biometrics, as the suite requires: one made on a device that did not ask
+  for either no longer signs in, and the password does.
+- Turning the authenticator app on needs a confirmed address, which without mail no account has: on an instance with no mail it can no longer be
+  turned on, and Settings says why. One already on stays on.
+- Changing the password, the authenticator app's steps and deleting the account send the sign-in value made from the password, as signing in does.
+
+## [0.5.0] - 2026-11-22
+
+### Added
+
+- Core's export of a person now holds their Tusk data: Sovereign's "Your data" download includes their Desk and every workspace they own, as Tusk's own "Everything" export has them. A Desk sealed with a key of the person's own stays sealed in it; Tusk's own export is the one that opens it. Needs core 0.126.0 or later, which the manifest now asks for.
+
+### Changed
+
+- The service worker, the web manifest and the worker's registration are the suite's, from `@sovereignfs/pwa`. A new version of Tusk is announced with a Reload button instead of waiting for every window to close. With no connection, every page opens the Desk's offline screens, and a page they cannot show (a board, the Inbox, Settings) says it needs a connection there; before a first visit has kept them, the suite's offline page says so. Reminders, notifications and the wake work as before. Nothing of a person is kept in a cache.
+- On the suite's current packages: `@sovereignfs/sdk` 2.11.0, `@sovereignfs/ui` 0.105.0, `@sovereignfs/manifest` 0.4.0 (manifest 5) and `@sovereignfs/create` 0.27.1, whose shared rules are now in `AGENTS.md` and `CONTRIBUTING.md`. Tusk keeps its own `Dockerfile`, `.dockerignore` and Compose setups, for its three databases.
+
+- 2026-11-18
+
+### Added
+
+- Opened from Sovereign's launcher, or from any link to it, an installed Tusk now opens as itself on desktop Chrome and Edge and on Android Chrome, on the page the link names, rather than in a browser view. On an iPhone, an iPad and in Safari the link opens a browser view, as before.
 
 ## [0.3.0] - 2026-11-11
 
@@ -144,7 +263,8 @@ Each release's section is also its GitHub release notes: the release workflow re
 - What you search for on the Desk is no longer in the address as a query string, which is sent to the server and any proxy's log (even for a Desk with a key of its own): it is a fragment (`/desk#q=…`), which the browser never sends.
 - Opening the Inbox no longer fails on PostgreSQL (a column named twice in one statement was ambiguous there).
 
-[Unreleased]: https://github.com/sovereignfs/tusk/compare/v0.3.0...HEAD
+[0.5.0]: https://github.com/sovereignfs/tusk/compare/v0.3.0...v0.5.0
+[0.4.0]: https://github.com/sovereignfs/tusk/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/sovereignfs/tusk/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/sovereignfs/tusk/compare/v0.1.0...v0.2.1
 [0.1.0]: https://github.com/sovereignfs/tusk/releases/tag/v0.1.0

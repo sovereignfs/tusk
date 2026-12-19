@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@sovereignfs/ui';
 import type { ActivityPage, ActivityRow } from '../workspaces/format';
 import styles from './ActivityList.module.css';
+import { useOpen } from '../boards/content-keys';
+import { describe } from '../workspaces/describe';
 
 /**
  * A list of activity, read a page at a time (DESIGN.md §15.6): newest first, each row its sentence and when it happened. Used for a board's, a card's and
@@ -22,6 +24,7 @@ export function ActivityList({
   const [rows, setRows] = useState<readonly ActivityRow[] | null>(null);
   const [more, setMore] = useState(false);
   const [failed, setFailed] = useState(false);
+  const open = useOpen();
 
   const read = useCallback(
     async (after?: ActivityRow): Promise<ActivityPage | null> => {
@@ -30,13 +33,23 @@ export function ActivityList({
         const reply = await fetch(`${url}${query}`, { cache: 'no-store' });
         if (!reply.ok) return reply.status === 404 ? { activity: [], more: false } : null;
         setFailed(false);
-        return (await reply.json()) as ActivityPage;
+        const page = (await reply.json()) as ActivityPage;
+        // A row with sealed names is opened and said in words here, since the server could not (task 20.4).
+        const activity = await Promise.all(
+          page.activity.map(async (each) => {
+            const row = await open(each);
+            if (!row.details) return row;
+            const person = row.personName ?? 'someone';
+            return { ...row, text: describe(row.kind, row.actorName, row.details, () => person) };
+          }),
+        );
+        return { ...page, activity };
       } catch {
         setFailed(true);
         return null;
       }
     },
-    [url],
+    [open, url],
   );
 
   useEffect(() => {

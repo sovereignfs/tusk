@@ -8,6 +8,7 @@ import { SWATCHES } from '../lists/colors';
 import { WORKSPACE_LIMITS, type BoardRow } from '../workspaces/format';
 import { Alert, Button, ColorPicker, Dialog, FormField, Icon, Input } from '@sovereignfs/ui';
 import styles from './WorkspaceBoards.module.css';
+import { useOpen } from '../boards/content-keys';
 
 /** The colour a new board offers first: blue, among the suggestions (DESIGN.md §17.7). */
 const FIRST_COLOUR = SWATCHES[6]?.value ?? '#2563eb';
@@ -20,16 +21,17 @@ const FIRST_COLOUR = SWATCHES[6]?.value ?? '#2563eb';
 export function WorkspaceBoards({ workspaceId }: { workspaceId: string }) {
   const [boards, setBoards] = useState<readonly BoardRow[] | null>(null);
   const [creating, setCreating] = useState(false);
+  const opened = useOpen();
 
   const read = useCallback(async () => {
     try {
       const reply = await fetch(`/api/workspaces/${workspaceId}/boards`, { cache: 'no-store' });
       if (!reply.ok) return;
-      setBoards(((await reply.json()) as { boards: BoardRow[] }).boards);
+      setBoards((await opened((await reply.json()) as { boards: BoardRow[] })).boards);
     } catch {
       // Offline: the tiles that were read stay.
     }
-  }, [workspaceId]);
+  }, [opened, workspaceId]);
   useEffect(() => {
     void read();
     const again = () => document.visibilityState === 'visible' && void read();

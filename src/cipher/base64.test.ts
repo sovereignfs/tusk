@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { fromBase64Url, toBase64Url } from './base64';
-import { bech32Decode } from './bech32';
 
 describe('base64url', () => {
   it('round trips every length, without padding and with the url alphabet', () => {
@@ -26,17 +25,5 @@ describe('base64url', () => {
     // Stray bits in the last character: 'QR' and 'QQ' would both decode to 'A'.
     expect(fromBase64Url('QQ')).toBeDefined();
     expect(fromBase64Url('QR')).toBeUndefined();
-  });
-});
-
-describe('bech32Decode', () => {
-  it('reads the BIP-173 vectors and refuses a bad checksum, mixed case and bad characters', () => {
-    expect(bech32Decode('A12UEL5L')?.hrp).toBe('a');
-    expect(bech32Decode('a12uel5l')?.bytes.length).toBe(0);
-    expect(bech32Decode('A12UEL5M')).toBeUndefined();
-    expect(bech32Decode('A12uel5l')).toBeUndefined();
-    expect(bech32Decode('a12uel5b')).toBeUndefined();
-    expect(bech32Decode('nohrp')).toBeUndefined();
-    expect(bech32Decode('')).toBeUndefined();
   });
 });

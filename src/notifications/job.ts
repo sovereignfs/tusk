@@ -3,7 +3,7 @@ import type { Database } from '../db/client';
 import { dbAll, dbGet, transaction } from '../db/exec';
 import * as postgresApp from '../db/schema/postgres/app';
 import * as sqliteApp from '../db/schema/sqlite/app';
-import { operatorRing } from '../workspaces/content';
+
 import {
   assignedDueCounts,
   claimBoardReminder,
@@ -12,7 +12,6 @@ import {
 } from '../workspaces/due';
 import { claimSlot, dueSlots, pruneSlots } from '../reminders/slots';
 import { raiseSystem } from '../workspaces/notices';
-import { openStored } from '../sync/operator-fields';
 import { decodeFields } from '../sync/validate';
 import { type LocalNow, localNow } from '../time';
 
@@ -215,16 +214,12 @@ async function slotReminders(database: Database, now: number, room: number): Pro
   return sent;
 }
 
-/** A Desk card's title as the server can read it: plain, or sealed under the operator key; a card it cannot read says "A card". */
-function deskTitle(id: string, fieldsText: string): string {
+/** A Desk card's title as the server can read it: plain; a card it cannot read (a sealed Desk) says "A card". */
+function deskTitle(_id: string, fieldsText: string): string {
   const decoded = decodeFields(fieldsText);
   if (!decoded.ok) return 'A card';
-  try {
-    const field = openStored(operatorRing(), 'desk_card', id, decoded.value).title;
-    return field && 'v' in field && typeof field.v === 'string' && field.v !== ''
-      ? field.v
-      : 'A card';
-  } catch {
-    return 'A card';
-  }
+  const field = decoded.value.title;
+  return field && 'v' in field && typeof field.v === 'string' && field.v !== ''
+    ? field.v
+    : 'A card';
 }

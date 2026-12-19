@@ -58,6 +58,12 @@ export function showing(
     case 'comment.delete':
     case 'card.moveToBoard':
     case 'card.clone':
+    case 'key.keep':
+    case 'key.grant':
+    case 'key.link':
+    case 'key.unlink':
+    case 'key.rotate':
+    case 'card.reseal':
     case 'board.publish':
     case 'board.unpublish':
     case 'board.update':

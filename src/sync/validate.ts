@@ -76,13 +76,13 @@ interface FieldSpec {
 const ruleText: Parser<Scalar> = (value) =>
   typeof value === 'string' && isRule(value) ? ok(value) : no('not a repeat rule');
 
-/** The text of a wrapped list key: base64url, and short. It is the one field that is never ciphertext. */
-const WRAPPED_KEY_CHARS = 600;
+/**
+ * The text of a wrapped list key: base64url, 82 characters, wrapped under the Desk key (`src/cipher/list-key.ts`). It is the one field that is never
+ * ciphertext. The old form, an age file, is no longer taken (RFC 0001 amendment 3, task 20.6).
+ */
+const WRAPPED_KEY_CHARS = 82;
 const wrappedKey: Parser<Scalar> = (value) =>
-  typeof value === 'string' &&
-  value.length >= 100 &&
-  value.length <= WRAPPED_KEY_CHARS &&
-  /^[A-Za-z0-9_-]+$/.test(value)
+  typeof value === 'string' && value.length === WRAPPED_KEY_CHARS && /^[A-Za-z0-9_-]+$/.test(value)
     ? ok(value)
     : no('not a wrapped key');
 
@@ -106,7 +106,7 @@ const FIELDS: Record<SyncTable, Record<string, FieldSpec>> = {
     sort: short(oneOf(...SORTS)),
     showCompleted: short(bool),
     filter: short(oneOf(...FILTERS)),
-    // A list key wrapped to an age recipient (§9.2): an age file as base64url, about 330 characters.
+    // The list's key, wrapped under the Desk key (§9.2).
     key: { plain: wrappedKey, chars: WRAPPED_KEY_CHARS },
   },
   desk_card: {
@@ -359,20 +359,12 @@ export function decodeFields(textValue: string): Parsed<RowFields> {
   if (!isRecord(parsed)) return no('not a map of fields');
   const out: Record<string, RowFields[string]> = {};
   for (const [name, entry] of Object.entries(parsed)) {
-    if (!isRecord(entry) || stray(entry, ['v', 'c', 'o', 's']))
-      return no('a field is { v, c or o, s }');
+    if (!isRecord(entry) || stray(entry, ['v', 'c', 's'])) return no('a field is { v or c, s }');
     const s = entry.s;
     if (typeof s !== 'number' || !Number.isSafeInteger(s) || s < 0) {
       return no('a field has the seq that wrote it');
     }
     const hasV = Object.hasOwn(entry, 'v');
-    if (Object.hasOwn(entry, 'o')) {
-      // The operator's: sealed by the server, and the only one of the three that is.
-      if (hasV || Object.hasOwn(entry, 'c') || typeof entry.o !== 'string')
-        return no('a field is { o } alone');
-      out[name] = { o: entry.o, s };
-      continue;
-    }
     if (hasV === Object.hasOwn(entry, 'c')) return no('a field is { v } or { c }');
     if (hasV) {
       const v = entry.v;

@@ -7,6 +7,7 @@ import { type LocalNow, browserZone, localNow } from '../time';
 import { Alert } from '@sovereignfs/ui';
 import type { AssignedCard, Inbox } from '../workspaces/format';
 import styles from './InboxScreen.module.css';
+import { useOpen } from '../boards/content-keys';
 
 /**
  * The Inbox (DESIGN.md §16), `/inbox`: **what is theirs to do**, the open cards assigned to the person across their boards, by due date, undated last. What they are told
@@ -16,19 +17,20 @@ export function InboxScreen() {
   const [inbox, setInbox] = useState<Inbox | null>(null);
   const [failed, setFailed] = useState(false);
   const [now] = useState(() => Date.now());
+  const open = useOpen();
 
   useEffect(() => {
     void (async () => {
       try {
         const reply = await fetch('/api/inbox', { cache: 'no-store' });
         if (!reply.ok) throw new Error('refused');
-        setInbox((await reply.json()) as Inbox);
+        setInbox(await open((await reply.json()) as Inbox));
         setFailed(false);
       } catch {
         setFailed(true);
       }
     })();
-  }, []);
+  }, [open]);
 
   const today = localNow(browserZone(), now);
 

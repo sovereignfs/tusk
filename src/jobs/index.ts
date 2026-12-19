@@ -2,15 +2,15 @@ import { authDirectory } from '../auth/directory';
 import { runDueBackups } from '../backup/auto';
 import type { Config } from '../config';
 import { getConfig } from '../config/current';
-import { getAuthDatabase, getDatabase } from '../db/boot';
+import { getAuthStore, getDatabase } from '../db/boot';
 import { installationTokens } from '../github-app/server';
 import { deliverNotices } from '../notifications/deliver';
 import { tick } from '../notifications/job';
 import { serverChannels } from '../notifications/server';
 import { purge } from '../sync/purge';
+import { dropExpiredLinks } from '../workspaces/key-ops';
 import { trimNotices } from '../workspaces/notifications';
 import { JobRunner, realDeps, type JobDefinition, type RunnerDeps } from './runner';
-import { operatorOf } from '../crypto/operator';
 
 /**
  * Every job the app has. Each task that has one adds it here: the purge (13.7, here), the reminders (8.5, 8.6) and the backups (10.5, here).
@@ -23,7 +23,7 @@ export const jobs: readonly JobDefinition[] = [
     everyMs: 60 * 60 * 1000,
     runAtStart: true,
     run: async ({ now }) => {
-      await purge(await getDatabase(), now.getTime(), getConfig().operatorEncryption);
+      await purge(await getDatabase(), now.getTime());
     },
   },
   {
@@ -33,6 +33,8 @@ export const jobs: readonly JobDefinition[] = [
     runAtStart: true,
     run: async ({ now }) => {
       await trimNotices(await getDatabase(), now.getTime());
+      // And links to keys that ran out unused (task 20.4 slice (c)): what they wrap is of no use to anyone once they cannot be opened.
+      await dropExpiredLinks(await getDatabase(), now.getTime());
     },
   },
   {
@@ -55,7 +57,7 @@ export const jobs: readonly JobDefinition[] = [
       const database = await getDatabase();
       const channels = serverChannels(
         config,
-        { app: database, auth: await getAuthDatabase() },
+        { app: database, auth: await getAuthStore() },
         (line) => console.info(line),
       );
       if (channels.length > 0)
@@ -76,9 +78,8 @@ export const jobs: readonly JobDefinition[] = [
       const summary = await runDueBackups(
         {
           database: await getDatabase(),
-          directory: authDirectory(await getAuthDatabase()),
+          directory: authDirectory(await getAuthStore()),
           ring: config.encryption,
-          ...(operatorOf(config) ? { operator: operatorOf(config) } : {}),
           apiUrl: config.githubApiUrl,
           ...(installationTokens() ? { tokens: installationTokens() } : {}),
         },

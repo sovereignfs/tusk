@@ -1,96 +1,55 @@
 'use client';
 
-import { type FormEvent, useState } from 'react';
-import { authClient } from '../client';
-import { messageFor } from '../messages';
-import { AuthButton, AuthError, AuthField, AuthForm, Input } from '@sovereignfs/ui';
+import { useState } from 'react';
+import { signUp, signUpProblem } from '@sovereignfs/auth/client';
+import { SignUpForm as Form, type SignUpValues } from '@sovereignfs/ui';
+import { kitPath } from '../../appkey/paths';
+import { tuskVault } from '../../appkey/vault-client';
+import { authClient, deriveForSignIn } from '../client';
+import { passwordPolicy } from '../policy';
 
-/** Name, email and password. Without email there is nothing to confirm, so the account is made and the person is signed in. */
-export function SignUpForm({ minLength, mail = false }: { minLength: number; mail?: boolean }) {
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState(false);
+/**
+ * Name, email and password, on the design system's form and `@sovereignfs/auth`'s sign-up (auth.md §7): the password is checked against the
+ * policy here, since the server only sees the sign-in value made from it. Without mail there is nothing to confirm, so the account is made
+ * and the person is signed in; with mail the form waits for the link.
+ *
+ * Signed in at once, the person's keys are made here from the same password (RFC 0001 §3.1), and the recovery kit is shown before anything else. With
+ * mail they are made at the first sign-in, which shows the kit then.
+ */
+export function SignUpForm({ minLength, vaultId }: { minLength: number; vaultId: string }) {
+  const [error, setError] = useState<string | undefined>();
+  const [pending, setPending] = useState(false);
+  const [waitingFor, setWaitingFor] = useState<string | undefined>();
+  const policy = passwordPolicy(minLength);
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true);
-    setError(null);
-    const { error: failure } = await authClient.signUp.email({ name, email, password });
-    if (failure) {
-      setBusy(false);
-      setError(messageFor(failure));
-      return;
+  async function onSubmit(values: SignUpValues) {
+    const problem = signUpProblem({ ...values, policy });
+    if (problem) return setError(problem);
+    setPending(true);
+    setError(undefined);
+    const result = await signUp(authClient, deriveForSignIn, { ...values, callbackURL: '/' });
+    if (result.outcome === 'signed-in') {
+      // The account is made: keys that could not be, the signed-in page makes from the password once it can.
+      await tuskVault(vaultId)
+        .afterSignIn(result.secret)
+        .catch(() => undefined);
+      return window.location.assign(kitPath());
     }
-    // With mail the account is not signed in until the link in the message is used; without it the person is signed in at once.
-    if (mail) {
-      setBusy(false);
-      setSent(true);
-      return;
-    }
-    window.location.assign('/');
+    setPending(false);
+    if (result.outcome === 'waiting') setWaitingFor(values.email);
+    else if (result.outcome === 'refused') setError(result.message);
+    else setError('This page could not get ready. Reload it and try again.');
   }
 
-  if (sent)
-    return (
-      <p role="status">
-        Check your email: a link was sent to {email}. Open it to confirm the address and sign in.
-      </p>
-    );
-
   return (
-    <AuthForm onSubmit={(event) => void onSubmit(event)}>
-      <AuthField label="Name">
-        {(field) => (
-          <Input
-            {...field}
-            name="name"
-            autoComplete="name"
-            required
-            disabled={busy}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        )}
-      </AuthField>
-      <AuthField label="Email">
-        {(field) => (
-          <Input
-            {...field}
-            type="email"
-            name="email"
-            autoComplete="email"
-            required
-            disabled={busy}
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-        )}
-      </AuthField>
-      <AuthField
-        label="Password"
-        hint={`At least ${minLength} characters. A few random words is a good one.`}
-      >
-        {(field) => (
-          <Input
-            {...field}
-            type="password"
-            name="password"
-            autoComplete="new-password"
-            required
-            minLength={minLength}
-            disabled={busy}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        )}
-      </AuthField>
-      {error ? <AuthError>{error}</AuthError> : null}
-      <AuthButton type="submit" loading={busy}>
-        Create account
-      </AuthButton>
-    </AuthForm>
+    <Form
+      appName="Tusk"
+      passwordHint={`At least ${minLength} characters.`}
+      error={error}
+      pending={pending}
+      waitingFor={waitingFor}
+      onSubmit={(values) => void onSubmit(values)}
+      signInHref="/sign-in"
+    />
   );
 }

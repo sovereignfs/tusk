@@ -29,8 +29,10 @@ import {
   readBoard,
   workspaceOf,
 } from './reads';
-import { open, openText, sealText } from './content';
+
+import { carriedFor } from './carry';
 import { tablesOf } from './tables';
+import { sealedFor } from './testing/sealed';
 import {
   type Role,
   ROLES,
@@ -78,6 +80,23 @@ const directory = {
     ),
 };
 const OPTIONS = { now: NOW, directory };
+
+/** A record of a key, as the server sees one: opaque text of its form. */
+const KEY = `rec_${'A'.repeat(40)}`;
+/** Seals a board of the world at epoch 1, every role holding a record of its keys. */
+async function sealBoard(w: World, boardId: string) {
+  const t = tablesOf(database);
+  await dbAll(
+    database,
+    sql`UPDATE ${t.board} SET key_epoch = 1 WHERE id = ${boardId} RETURNING id`,
+  );
+  for (const role of ROLES)
+    await dbAll(
+      database,
+      sql`INSERT INTO ${t.contentKey} (scope, scope_id, account_id, epoch, record, created_at, updated_at)
+          VALUES ('board', ${boardId}, ${w.accounts[role]}, 1, ${KEY}, ${NOW}, ${NOW}) RETURNING account_id`,
+    );
+}
 const id = () => crypto.randomUUID();
 
 /** What each operation is for, and who may do it. `build` makes the request against the world; `may` are the roles that get `applied`, all others `not_found`. */
@@ -484,6 +503,110 @@ const OPERATIONS: Row[] = [
       await dbAll(
         database,
         sql`INSERT INTO ${tablesOf(database).publication} (board_id, token, created_by, created_at) VALUES (${w.boards.publicBoard}, ${'x'.repeat(43)}, ${w.accounts.owner}, ${NOW}) RETURNING board_id`,
+      );
+    },
+  },
+  {
+    // Anyone who can read a sealed board keeps their own record of its keys; no one else does.
+    op: 'key.keep',
+    build: (w) => ({
+      op: 'key.keep',
+      scope: 'board',
+      scopeId: w.boards.privateBoard,
+      epoch: 1,
+      record: KEY,
+    }),
+    may: ['owner', 'coOwner', 'boardMember'],
+    otherwise: 'not_found',
+    prepare: (w) => sealBoard(w, w.boards.privateBoard),
+  },
+  {
+    // A new epoch (slice (d)): every role holds a record of the private board, so those who cannot read it (the plain member, the outsider, the owner of
+    // another board) hold one they should not, and someone who reads it and holds the current epoch moves it on.
+    op: 'key.rotate',
+    build: (w) => ({
+      op: 'key.rotate',
+      scope: 'board',
+      scopeId: w.boards.privateBoard,
+      epoch: 2,
+      record: KEY,
+    }),
+    may: ['owner', 'coOwner', 'boardMember'],
+    otherwise: 'not_found',
+    prepare: (w) => sealBoard(w, w.boards.privateBoard),
+  },
+  {
+    // A carried card sealed anew for where it is (task 20.4): its title says it is sealed for another board, so it is not in place on this one, which is
+    // not sealed. An editor of the board takes it back to plain text; anyone else reads it as not found.
+    op: 'card.reseal',
+    build: (w) => ({
+      op: 'card.reseal',
+      id: w.cards.open,
+      rows: [{ table: 'card', id: w.cards.open, column: 'title', value: 'Open one' }],
+    }),
+    may: ['boardOwner', 'boardMember'],
+    otherwise: 'not_found',
+    prepare: async (w) => {
+      const t = tablesOf(database);
+      const elsewhere = sealedFor('board', w.boards.privateBoard, 'card', w.cards.open, 'title');
+      await dbAll(
+        database,
+        sql`UPDATE ${t.card} SET title = ${elsewhere}, carried_at = ${NOW}
+            WHERE id = ${w.cards.open} RETURNING id`,
+      );
+    },
+  },
+
+  {
+    // A holder who can read it hands its keys to someone else who can: here the workspace's plain member, who reads the public board. Every role holds a
+    // record, so that what decides is who can read it; the member is refused as their own recipient.
+    op: 'key.grant',
+    build: (w) => ({
+      op: 'key.grant',
+      scope: 'board',
+      scopeId: w.boards.publicBoard,
+      accountId: w.accounts.member,
+      epoch: 1,
+      record: KEY,
+    }),
+    may: ['owner', 'coOwner', 'boardOwner', 'boardMember'],
+    otherwise: 'not_found',
+    prepare: (w) => sealBoard(w, w.boards.publicBoard),
+  },
+  {
+    op: 'key.link',
+    build: (w) => ({
+      op: 'key.link',
+      scope: 'board',
+      scopeId: w.boards.publicBoard,
+      accountId: w.accounts.member,
+      // A token of its own in each world: the hash is unique across them.
+      token: w.workspace.replace(/-/g, '').padEnd(43, 'T'),
+      epoch: 1,
+      record: KEY,
+    }),
+    may: ['owner', 'coOwner', 'boardOwner', 'boardMember'],
+    otherwise: 'not_found',
+    prepare: (w) => sealBoard(w, w.boards.publicBoard),
+  },
+  {
+    // A link is withdrawn by whoever made it (here the board's member) and by anyone who administers the board.
+    op: 'key.unlink',
+    build: (w) => ({
+      op: 'key.unlink',
+      scope: 'board',
+      scopeId: w.boards.publicBoard,
+      accountId: w.accounts.member,
+    }),
+    may: ['owner', 'coOwner', 'boardOwner', 'boardMember'],
+    otherwise: 'not_found',
+    prepare: async (w) => {
+      await sealBoard(w, w.boards.publicBoard);
+      await dbAll(
+        database,
+        sql`INSERT INTO ${tablesOf(database).contentLink} (token_hash, scope, scope_id, account_id, created_by, epoch, record, expires_at, created_at)
+            VALUES (${id()}, 'board', ${w.boards.publicBoard}, ${w.accounts.member}, ${w.accounts.boardMember}, 1, ${KEY}, ${NOW + 86_400_000}, ${NOW})
+            RETURNING token_hash`,
       );
     },
   },
@@ -925,9 +1048,7 @@ describe(`the roles (${leg})`, () => {
       dbAll<{ id: string; name: string; position: string }>(
         database,
         sql`SELECT id, name, position FROM ${t().boardList} WHERE board_id = ${boardId} ORDER BY position, id`,
-      ).then((rows) =>
-        rows.map((row) => ({ ...row, name: openText('board_list', row.id, 'name', row.name) })),
-      );
+      ).then((rows) => rows.map((row) => ({ ...row, name: row.name })));
     const versionOf = async (boardId: string) =>
       Number(
         (
@@ -1058,7 +1179,7 @@ describe(`the roles (${leg})`, () => {
         const filler = id();
         await dbAll(
           database,
-          sql`INSERT INTO ${t().boardList} (id, board_id, name, position, created_at, updated_at) VALUES (${filler}, ${board}, ${sealText('board_list', filler, 'name', 'l')}, ${`b${String(i).padStart(3, '0')}`}, ${NOW}, ${NOW}) RETURNING id`,
+          sql`INSERT INTO ${t().boardList} (id, board_id, name, position, created_at, updated_at) VALUES (${filler}, ${board}, ${'l'}, ${`b${String(i).padStart(3, '0')}`}, ${NOW}, ${NOW}) RETURNING id`,
         );
       }
       expect(
@@ -1389,7 +1510,7 @@ describe(`the roles (${leg})`, () => {
             database,
             sql`SELECT id, title FROM ${t().card} WHERE board_id = ${w.boards.publicBoard}`,
           )
-        ).find((row) => openText('card', row.id, 'title', row.title) === 'First')?.id ?? '';
+        ).find((row) => row.title === 'First')?.id ?? '';
       // An open card is not deleted.
       expect(await apply(w, 'boardMember', { op: 'card.delete', id: contentsCard })).toEqual({
         status: 'refused',
@@ -1448,6 +1569,32 @@ describe(`the roles (${leg})`, () => {
         rows: { card: { hasDescription: false } },
       });
       expect((await cardDetail(database, w.accounts.member, w.cards.open))?.description).toBeNull();
+    });
+
+    it('gives what is left to seal of a carried card to an editor of its board, and to nobody else', async () => {
+      const w = await seedWorld(database);
+      const t = tablesOf(database);
+      const elsewhere = sealedFor('board', w.boards.privateBoard, 'card', w.cards.open, 'title');
+      // Not carried: nothing to do, for an editor; not there, for anyone else.
+      expect(await carriedFor(database, w.accounts.boardMember, w.cards.open)).toMatchObject({
+        rows: [],
+      });
+      await dbAll(
+        database,
+        sql`UPDATE ${t.card} SET title = ${elsewhere}, carried_at = ${NOW}
+            WHERE id = ${w.cards.open} RETURNING id`,
+      );
+      for (const role of ROLES) {
+        const read = await carriedFor(database, w.accounts[role], w.cards.open);
+        if (role === 'boardOwner' || role === 'boardMember')
+          expect(read).toEqual({
+            boardId: w.boards.publicBoard,
+            epoch: null,
+            rows: [{ table: 'card', id: w.cards.open, column: 'title', value: elsewhere }],
+          });
+        else expect(read).toBeUndefined();
+      }
+      expect(await carriedFor(database, w.accounts.boardOwner, id())).toBeUndefined();
     });
 
     it('reads a card for whoever can see its board, an archived one too, and for nobody else', async () => {
@@ -1631,8 +1778,8 @@ describe(`the roles (${leg})`, () => {
         )
       ).map((row) => ({
         ...row,
-        name: openText('board', boardId, 'name', row.name),
-        description: open('board', boardId, 'description', row.description),
+        name: row.name,
+        description: row.description,
       }))[0];
 
     it('changes the name, colour and description together, and a blank description is none', async () => {
@@ -2184,12 +2331,7 @@ describe(`the roles (${leg})`, () => {
         database,
         sql`SELECT id, account_id AS "accountId", kind, actor_id AS "actorId", board_id AS "boardId", card_id AS "cardId", workspace_id AS "workspaceId", details
             FROM ${t().notice} WHERE workspace_id = ${w.workspace} ORDER BY created_at, id`,
-      ).then((rows) =>
-        rows.map(({ id: rowId, ...row }) => ({
-          ...row,
-          details: openText('notice', rowId, 'details', row.details),
-        })),
-      );
+      ).then((rows) => rows.map(({ id: _id, ...row }) => row));
     const assignees = async (cardId: string) =>
       (
         await dbAll<{ id: string }>(
@@ -2317,7 +2459,7 @@ describe(`the roles (${leg})`, () => {
       ).then((rows) =>
         rows.map((row) => ({
           ...row,
-          title: openText('checklist_item', row.id, 'title', row.title),
+          title: row.title,
         })),
       );
     const progress = async (w: World, role: Role = 'member') =>

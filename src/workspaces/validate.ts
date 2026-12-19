@@ -10,7 +10,17 @@ import {
 } from '../access/parse';
 import { HEX_COLOR } from '../lists/colors';
 import { isPosition } from '../position';
-import { OPS, type OpName, type OpRequest, WORKSPACE_LIMITS } from './format';
+import {
+  OPS,
+  type OpName,
+  type OpRequest,
+  RESEAL_PAGE,
+  type ResealRow,
+  TOKEN_PATTERN,
+  WORKSPACE_LIMITS,
+} from './format';
+import { isSealedContent } from '../cipher/sealed-form';
+import { KEY_RECORD, parseNewKey } from './keys';
 
 /**
  * The rules for an operation (DESIGN.md §7.3), **in one module, run in both places**: in the browser before it is sent, so a person is told at once, and
@@ -20,18 +30,33 @@ import { OPS, type OpName, type OpRequest, WORKSPACE_LIMITS } from './format';
  */
 const no = (reason: string): Parsed<never> => ({ ok: false, reason });
 
-const NAME = text(1, WORKSPACE_LIMITS.nameChars);
+/**
+ * **Content may come sealed** (RFC 0001 §4, task 20.4): a value in the form of sealed content is taken in place of text, up to what text of the field's
+ * length can seal to, since the server cannot count its characters. Whether it belongs where it is written, and under which epoch, is `apply.ts`'s to check
+ * (`content-check.ts`); whether plain text is allowed there too.
+ */
+export const sealedLimit = (chars: number): number => Math.ceil(((4 * chars + 64) * 4) / 3) + 256;
+const content =
+  (chars: number, plain: Parser<string>): Parser<string> =>
+  (value) =>
+    typeof value === 'string' && isSealedContent(value)
+      ? value.length <= sealedLimit(chars)
+        ? { ok: true, value }
+        : { ok: false, reason: 'too long' }
+      : plain(value);
+
+const NAME = content(WORKSPACE_LIMITS.nameChars, text(1, WORKSPACE_LIMITS.nameChars));
 
 /** The arguments each kind takes, beside `opId` and `op`. */
-const ARGUMENTS: Record<OpName, readonly string[]> = {
-  'workspace.create': ['id', 'name'],
+export const ARGUMENTS: Record<OpName, readonly string[]> = {
+  'workspace.create': ['id', 'name', 'key'],
   'workspace.rename': ['id', 'name'],
   'workspace.delete': ['id', 'name'],
   'member.add': ['workspaceId', 'email'],
   'member.setRole': ['workspaceId', 'accountId', 'role'],
   'member.remove': ['workspaceId', 'accountId'],
   'member.leave': ['workspaceId'],
-  'board.create': ['id', 'workspaceId', 'name', 'color'],
+  'board.create': ['id', 'workspaceId', 'name', 'color', 'key', 'backlogId', 'backlogName'],
   'list.create': ['id', 'boardId', 'name', 'position'],
   'list.rename': ['id', 'name'],
   'list.move': ['id', 'position'],
@@ -70,30 +95,54 @@ const ARGUMENTS: Record<OpName, readonly string[]> = {
   'comment.add': ['id', 'cardId', 'body'],
   'comment.edit': ['id', 'body'],
   'comment.delete': ['id'],
-  'card.moveToBoard': ['id', 'boardId', 'listId', 'position'],
+  'card.moveToBoard': ['id', 'boardId', 'listId', 'position', 'labelIds'],
   'card.clone': ['id', 'newId'],
-  'board.publish': ['id'],
+  'board.publish': ['id', 'secret', 'keyring'],
   'board.unpublish': ['id'],
+  'key.keep': ['scope', 'scopeId', 'epoch', 'record'],
+  'key.grant': ['scope', 'scopeId', 'accountId', 'epoch', 'record'],
+  'key.link': ['scope', 'scopeId', 'accountId', 'token', 'epoch', 'record'],
+  'key.unlink': ['scope', 'scopeId', 'accountId'],
+  'key.rotate': ['scope', 'scopeId', 'epoch', 'record', 'publication'],
+  'card.reseal': ['id', 'rows'],
 };
 
 /** A comment is text with its line breaks, kept as written; a blank one is not a comment. */
-const COMMENT = text(1, WORKSPACE_LIMITS.commentChars);
+const COMMENT = content(WORKSPACE_LIMITS.commentChars, text(1, WORKSPACE_LIMITS.commentChars));
 
 /** A label's name may be empty: a colour alone is a label (DESIGN.md §15.2). */
-const LABEL_NAME = text(0, WORKSPACE_LIMITS.labelNameChars);
+const LABEL_NAME = content(
+  WORKSPACE_LIMITS.labelNameChars,
+  text(0, WORKSPACE_LIMITS.labelNameChars),
+);
 
 const VISIBILITY = oneOf('public', 'private');
 
-const BOARD_DESCRIPTION = text(0, WORKSPACE_LIMITS.boardDescriptionChars);
+const BOARD_DESCRIPTION = content(
+  WORKSPACE_LIMITS.boardDescriptionChars,
+  text(0, WORKSPACE_LIMITS.boardDescriptionChars),
+);
 
-const DESCRIPTION = text(0, WORKSPACE_LIMITS.descriptionChars);
+const DESCRIPTION = content(
+  WORKSPACE_LIMITS.descriptionChars,
+  text(0, WORKSPACE_LIMITS.descriptionChars),
+);
 
-const TITLE = text(1, WORKSPACE_LIMITS.cardTitleChars);
+const TITLE = content(WORKSPACE_LIMITS.cardTitleChars, text(1, WORKSPACE_LIMITS.cardTitleChars));
 
 const POSITION: Parser<string> = (value) =>
   typeof value === 'string' && value.length <= WORKSPACE_LIMITS.positionChars && isPosition(value)
     ? { ok: true, value }
     : { ok: false, reason: 'not a position' };
+
+/** What a row of `card.reseal` may be: a card's title or description, an item's title or a comment's body, each as its own operation takes it. */
+const RESEAL_COLUMNS: Record<string, Parser<string>> = {
+  'card.title': TITLE,
+  'card.description': DESCRIPTION,
+  'checklist_item.title': TITLE,
+  'comment.body': COMMENT,
+};
+const RESEAL_KEYS = ['table', 'id', 'column', 'value'];
 
 const ROLE = oneOf('owner', 'member');
 /** An address as a person types it: one @ with something either side, no space. Whether it belongs to an account is the server's to say. */
@@ -128,6 +177,21 @@ export function parseOp(value: unknown): Parsed<OpRequest> {
       const trimmed = typeof value.name === 'string' ? value.name.trim() : value.name;
       const parsed = NAME(trimmed);
       if (!parsed.ok) return no(`name: ${parsed.reason}`);
+      if (kind === 'workspace.create') {
+        const key = parseNewKey(value.key);
+        if (!key.ok) return no(key.reason);
+        return {
+          ok: true,
+          value: {
+            opId: opId.value,
+            op: kind,
+            id: id.value,
+            name: parsed.value,
+            ...(key.value ? { key: key.value } : {}),
+          },
+        };
+      }
+      if (value.key !== undefined) return no('an operation names something it does not take');
       return { ok: true, value: { opId: opId.value, op: kind, id: id.value, name: parsed.value } };
     }
     case 'member.add': {
@@ -189,6 +253,19 @@ export function parseOp(value: unknown): Parsed<OpRequest> {
       if (!name.ok) return no(`name: ${name.reason}`);
       if (typeof value.color !== 'string' || !HEX_COLOR.test(value.color))
         return no('color: not a colour');
+      const key = parseNewKey(value.key);
+      if (!key.ok) return no(key.reason);
+      // The first list, named in the browser so that a sealed board's is sealed too: both or neither.
+      if ((value.backlogId === undefined) !== (value.backlogName === undefined))
+        return no('backlog: an id and a name, or neither');
+      let backlog: { backlogId: string; backlogName: string } | undefined;
+      if (value.backlogId !== undefined) {
+        const backlogId = uuid(value.backlogId);
+        const backlogName = NAME(value.backlogName);
+        if (!backlogId.ok || !backlogName.ok || backlogId.value === id.value)
+          return no('backlog: not a list');
+        backlog = { backlogId: backlogId.value, backlogName: backlogName.value };
+      }
       return {
         ok: true,
         value: {
@@ -198,6 +275,8 @@ export function parseOp(value: unknown): Parsed<OpRequest> {
           workspaceId: workspaceId.value,
           name: name.value,
           color: value.color,
+          ...(key.value ? { key: key.value } : {}),
+          ...backlog,
         },
       };
     }
@@ -548,6 +627,20 @@ export function parseOp(value: unknown): Parsed<OpRequest> {
       if (!id.ok || !boardId.ok || !listId.ok) return no('not an id');
       const position = POSITION(value.position);
       if (!position.ok) return no('position: not a position');
+      let labelIds: string[] | undefined;
+      if (value.labelIds !== undefined) {
+        if (
+          !Array.isArray(value.labelIds) ||
+          value.labelIds.length > WORKSPACE_LIMITS.labelsPerBoard
+        )
+          return no('labelIds: not labels');
+        labelIds = [];
+        for (const each of value.labelIds) {
+          const label = uuid(each);
+          if (!label.ok || labelIds.includes(label.value)) return no('labelIds: not labels');
+          labelIds.push(label.value);
+        }
+      }
       return {
         ok: true,
         value: {
@@ -557,8 +650,35 @@ export function parseOp(value: unknown): Parsed<OpRequest> {
           boardId: boardId.value,
           listId: listId.value,
           position: position.value,
+          ...(labelIds ? { labelIds } : {}),
         },
       };
+    }
+    case 'card.reseal': {
+      const id = uuid(value.id);
+      if (!id.ok) return no('not an id');
+      if (!Array.isArray(value.rows) || value.rows.length === 0 || value.rows.length > RESEAL_PAGE)
+        return no('rows: not rows');
+      const rows: ResealRow[] = [];
+      for (const each of value.rows as unknown[]) {
+        if (!isRecord(each) || Object.keys(each).some((key) => !RESEAL_KEYS.includes(key)))
+          return no('rows: not a row');
+        const row = uuid(each.id);
+        if (!row.ok) return no('rows: not an id');
+        const parser = RESEAL_COLUMNS[`${String(each.table)}.${String(each.column)}`];
+        if (!parser) return no('rows: not a column');
+        const parsed = parser(each.value);
+        if (!parsed.ok) return no(`rows: ${parsed.reason}`);
+        if (rows.some((other) => other.id === row.value && other.column === each.column))
+          return no('rows: twice');
+        rows.push({
+          table: each.table as ResealRow['table'],
+          id: row.value,
+          column: each.column as ResealRow['column'],
+          value: parsed.value,
+        });
+      }
+      return { ok: true, value: { opId: opId.value, op: kind, id: id.value, rows } };
     }
     case 'card.clone': {
       const id = uuid(value.id);
@@ -570,7 +690,70 @@ export function parseOp(value: unknown): Parsed<OpRequest> {
     case 'board.unpublish': {
       const id = uuid(value.id);
       if (!id.ok) return no('id: not an id');
-      return { ok: true, value: { opId: opId.value, op: kind, id: id.value } };
+      if (kind === 'board.unpublish' || (value.secret === undefined && value.keyring === undefined))
+        return { ok: true, value: { opId: opId.value, op: kind, id: id.value } };
+      // A sealed board's: both or neither. Their forms are checked against the board where it is held (`apply.ts`).
+      if (typeof value.secret !== 'string' || !isSealedContent(value.secret))
+        return no('secret: not sealed');
+      if (typeof value.keyring !== 'string' || !KEY_RECORD.test(value.keyring))
+        return no('keyring: not a record');
+      return {
+        ok: true,
+        value: {
+          opId: opId.value,
+          op: kind,
+          id: id.value,
+          secret: value.secret,
+          keyring: value.keyring,
+        },
+      };
+    }
+    case 'key.keep':
+    case 'key.grant':
+    case 'key.link':
+    case 'key.unlink':
+    case 'key.rotate': {
+      if (value.scope !== 'workspace' && value.scope !== 'board') return no('scope: not a scope');
+      const scopeId = uuid(value.scopeId);
+      if (!scopeId.ok) return no('scopeId: not an id');
+      const base = { opId: opId.value, scope: value.scope, scopeId: scopeId.value } as const;
+      let accountId = '';
+      if (kind !== 'key.keep' && kind !== 'key.rotate') {
+        // An account is better-auth's user id, which is not a UUID: taken as the other operations take one.
+        const parsed = text(1, 128)(value.accountId);
+        if (!parsed.ok) return no('accountId: not an id');
+        accountId = parsed.value;
+      }
+      if (kind === 'key.unlink') return { ok: true, value: { ...base, op: kind, accountId } };
+      const epoch = value.epoch;
+      if (typeof epoch !== 'number' || !Number.isInteger(epoch) || epoch < 1 || epoch > 1_000_000)
+        return no('epoch: not an epoch');
+      if (typeof value.record !== 'string' || !KEY_RECORD.test(value.record))
+        return no('record: not a record');
+      const record = value.record;
+      if (kind === 'key.keep') return { ok: true, value: { ...base, op: kind, epoch, record } };
+      if (kind === 'key.rotate') {
+        if (value.publication === undefined)
+          return { ok: true, value: { ...base, op: kind, epoch, record } };
+        if (
+          value.scope !== 'board' ||
+          typeof value.publication !== 'string' ||
+          !KEY_RECORD.test(value.publication)
+        )
+          return no('publication: not a record');
+        return {
+          ok: true,
+          value: { ...base, op: kind, epoch, record, publication: value.publication },
+        };
+      }
+      if (kind === 'key.grant')
+        return { ok: true, value: { ...base, op: kind, accountId, epoch, record } };
+      if (typeof value.token !== 'string' || !TOKEN_PATTERN.test(value.token))
+        return no('token: not a token');
+      return {
+        ok: true,
+        value: { ...base, op: kind, accountId, token: value.token, epoch, record },
+      };
     }
   }
 }

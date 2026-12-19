@@ -1,3 +1,6 @@
+import { removalAttributes, sessionCacheCookieNames } from '@sovereignfs/auth';
+import type { Database as AuthStore } from '@sovereignfs/auth/database';
+import { SESSION_COOKIES } from '../auth/cookie';
 import type { Directory } from '../auth/directory';
 import type { Database } from '../db/client';
 import type { Limiter, Rule } from '../limits/rate';
@@ -14,7 +17,7 @@ import { deletePerson } from './people';
  */
 export interface DeleteDeps {
   readonly database: Database;
-  readonly authDatabase: Database;
+  readonly authDatabase: AuthStore;
   readonly directory: Pick<Directory, 'profiles'>;
   readonly limiter: Limiter;
   readonly now: () => number;
@@ -77,5 +80,18 @@ export async function deleteAccount(
     return json(403, { code: 'SESSION_NOT_FRESH' });
   }
   await deletePerson(deps, accountId);
-  return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } });
+  const headers = new Headers({ 'cache-control': 'no-store' });
+  for (const cookie of cleared()) headers.append('set-cookie', cookie);
+  return new Response(null, { status: 204, headers });
+}
+
+/**
+ * The session's cookies, removed with the answer: the session is gone with the account, and a cookie left behind would be taken for one. In suite mode
+ * it would also send the next page to core, which, still signed in, would make a new account at once (RFC 0001 §1).
+ */
+function cleared(): string[] {
+  return [...SESSION_COOKIES, ...sessionCacheCookieNames()].map((name) => {
+    const { secure, domain } = removalAttributes(name, undefined);
+    return `${name}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}${domain ? `; Domain=${domain}` : ''}`;
+  });
 }

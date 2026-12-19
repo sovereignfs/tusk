@@ -1,0 +1,1 @@
+ALTER TABLE "tusk"."account_settings" ADD COLUMN "desk_key" text;

@@ -195,8 +195,10 @@ test('a workspace, a board, a card’s dialog and a published board are all usab
   const share = page.getByRole('dialog', { name: 'Share board' });
   await share.getByRole('button', { name: 'Publish board' }).click();
   const address = share.getByLabel('Public address');
-  await expect(address).toHaveValue(/\/p\/[A-Za-z0-9_-]{43}$/);
-  const path = new URL(await address.inputValue()).pathname;
+  // A sealed board's address carries its key after `#` (RFC 0001 §5).
+  await expect(address).toHaveValue(/\/p\/[A-Za-z0-9_-]{43}#[A-Za-z0-9_-]{43}$/);
+  const published = new URL(await address.inputValue());
+  const path = `${published.pathname}${published.hash}`;
   await share.getByRole('button', { name: 'Close' }).click();
   await page.goto(path);
   await expect(page.getByRole('heading', { level: 1, name: 'Roadmap' })).toBeVisible();
