@@ -47,7 +47,7 @@
     "@sovereignfs/ui": "0.111.2",
     "better-auth": "1.7.30",
     "drizzle-orm": "^0.45.4",
-    "fractional-indexing": "^3.4.0",
+    "fractional-indexing": "^4.0.0",
     "idb": "^8.0.4",
     "next": "^16.5.2",
     "nodemailer": "10.3.1",
